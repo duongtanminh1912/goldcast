@@ -106,15 +106,27 @@ app:
     history-days: 1200
     timeout-seconds: 20
 
+  # Ca ba nguon tra du lieu theo tung ngay (mot request mot ngay, {date} trong URL).
+  # Lan dau nap lich su lui dan tu ngay moi nhat, toi da backfill-requests-per-run ngay
+  # moi nguon moi lan ingest; sau do moi gio chi hoi lai refresh-days ngay gan nhat.
+  # Stooq va feed XML cua SJC da bi chan chong bot tu thang 10/2026 nen da bo.
   providers:
-    stooq:
+    backfill-requests-per-run: ${APP_PROVIDERS_BACKFILL_REQUESTS_PER_RUN:120}
+    refresh-days: 3
+    currency-api:
+      # XAU/USD tu fawazahmed0/exchange-api, co tu 2024-03-02. URL thu hai la ban du phong.
       enabled: true
-      base-url: https://stooq.com/q/d/l/
-    sjc:
+      urls:
+        - https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@{date}/v1/currencies/usd.min.json
+        - https://{date}.currency-api.pages.dev/v1/currencies/usd.min.json
+    vietcombank:
+      # Ty gia USD/VND (gia ban) cua Vietcombank.
       enabled: true
-      # SJC publishes an XML rate feed. If the endpoint moves, change it here —
-      # the parser is selected per provider, not hard-wired into the ingest service.
-      url: https://sjc.com.vn/xml/tygiavang.xml
+      url: https://www.vietcombank.com.vn/api/exchangerates?date={date}
+    pnj:
+      # Gia vang mieng SJC (TP.HCM, Ha Noi) va vang PNJ 999.9 do PNJ niem yet.
+      enabled: true
+      url: https://edge-api.pnj.io/ecom-frontend/v1/get-gold-price-history?date={date}
 
   # Macro drivers for the ARX_MACRO model (US real yield, US dollar index) from FRED.
   macro:
