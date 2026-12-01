@@ -12,7 +12,8 @@ import vn.goldcast.config.AppProperties;
  * Drives {@link IngestService} on a schedule and once at startup.
  *
  * <p>IngestService guards the whole transaction against overlapping manual,
- * scheduled and startup calls.
+ * scheduled and startup calls. The startup run blocks readiness only when synthetic
+ * seeding is on (dev, G2); in production it runs in the background.
  */
 @Component
 public class IngestScheduler {
@@ -34,7 +35,16 @@ public class IngestScheduler {
                     properties.ingest().enabled(), properties.ingest().runOnStartup());
             return;
         }
-        trigger("khởi động");
+        if (properties.ingest().seedOnEmpty()) {
+            // Dev va G2: du lieu mau phai co truoc khi readiness bao san sang (G2 smoke dua vao do).
+            trigger("khởi động");
+            return;
+        }
+        // Production: nguon theo ngay co the ton nhieu request hoac timeout. Readiness (va ngan
+        // sach deploy) khong duoc phu thuoc mang ngoai, nen chay o luong nen.
+        Thread worker = new Thread(() -> trigger("khởi động"), "ingest-startup");
+        worker.setDaemon(true);
+        worker.start();
     }
 
     @Scheduled(cron = "${app.ingest.cron}")

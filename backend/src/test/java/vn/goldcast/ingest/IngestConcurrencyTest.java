@@ -120,7 +120,7 @@ class IngestConcurrencyTest {
         var provider = mock(PriceProvider.class);
         when(provider.id()).thenReturn("feed");
         when(provider.enabled()).thenReturn(true);
-        when(provider.fetch(any(), anyInt()))
+        when(provider.fetch(any(), anyInt(), any()))
                 .thenReturn(List.of(ProviderQuote.single("XAUUSD", LocalDate.now(), BigDecimal.TEN)))
                 .thenReturn(List.of())
                 .thenThrow(new IllegalStateException("feed unavailable"));
