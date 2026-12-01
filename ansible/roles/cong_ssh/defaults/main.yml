@@ -1,0 +1,3 @@
+---
+# Ban cong nam trong repo; playbook chay tu thu muc ansible/.
+cong_ssh_nguon: "{{ playbook_dir }}/../deploy/goldcast-gate.py"

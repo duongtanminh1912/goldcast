@@ -1,0 +1,84 @@
+---
+# Tuong duong deploy/cai-cong-ssh.sh (muc 4.3 docs/huong-dan.md).
+#   `cai`  : luon chay. Cai /usr/local/bin/goldcast-gate va goi thu.
+#   `khoa` : chi khi goldcast_gioi_han_khoa_jenkins. Dat SAU mot lan deploy xanh qua cong.
+# Khong co `mo`: go gioi han van dung script (hiem khi can, va phai nghi ky).
+- name: Python tren may chu du moi cho cong (>= 3.9)
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['python']['version']['major'] == 3
+      - ansible_facts['python']['version']['minor'] >= 9
+    fail_msg: Cong SSH can Python >= 3.9 tren may chu.
+    quiet: true
+
+- name: Cai cong SSH
+  ansible.builtin.copy:
+    src: "{{ cong_ssh_nguon }}"
+    dest: /usr/local/bin/goldcast-gate
+    owner: root
+    group: root
+    mode: "0755"
+    validate: python3 -m py_compile %s
+
+- name: Cong tu choi lenh rong (ma 2, khong mo shell)
+  ansible.builtin.command: /usr/local/bin/goldcast-gate
+  environment:
+    SSH_ORIGINAL_COMMAND: ""
+  register: cong_ssh_thu
+  changed_when: false
+  failed_when: cong_ssh_thu.rc != 2
+
+- name: Gioi han khoa Jenkins vao cong
+  when: goldcast_gioi_han_khoa_jenkins | bool
+  block:
+    - name: Khoa Jenkins la khoa cong khai SSH
+      ansible.builtin.assert:
+        that:
+          - goldcast_khoa_jenkins is match('^(ssh-ed25519|ssh-rsa|ecdsa-sha2-\S+) \S+')
+        fail_msg: >-
+          DAT goldcast_khoa_jenkins: noi dung file khoa cong khai cua Jenkins,
+          vd -e "goldcast_khoa_jenkins='$(cat ~/.ssh/jenkins_deploy.pub)'"
+        quiet: true
+
+    - name: Tim thu muc nha cua user trien khai
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ goldcast_nguoi_trien_khai }}"
+
+    - name: Doc authorized_keys cua user trien khai
+      ansible.builtin.slurp:
+        src: "{{ ansible_facts['getent_passwd'][goldcast_nguoi_trien_khai][4] }}/.ssh/authorized_keys"
+      register: cong_ssh_file_khoa
+
+    - name: Tach khoa Jenkins va cac dong hien co
+      ansible.builtin.set_fact:
+        cong_ssh_khoa: "{{ (goldcast_khoa_jenkins.split())[0:2] | join(' ') }}"
+        cong_ssh_dong: "{{ (cong_ssh_file_khoa.content | b64decode).splitlines() }}"
+
+    - name: Khoa Jenkins co trong authorized_keys
+      ansible.builtin.assert:
+        that:
+          - cong_ssh_dong | select('search', cong_ssh_khoa | regex_escape) | list | length > 0
+        fail_msg: "KHOA JENKINS KHONG CO trong authorized_keys cua {{ goldcast_nguoi_trien_khai }}"
+        quiet: true
+
+    # Giong `khoa` cua script: phai con mot khoa KHAC chua bi gioi han, la duong vao quan
+    # tri duy nhat sau khi khoa Jenkins chi con chay duoc cong.
+    - name: Con khoa quan tri khac chua bi gioi han
+      ansible.builtin.assert:
+        that:
+          - >-
+            cong_ssh_dong | reject('search', cong_ssh_khoa | regex_escape)
+            | select('match', '^(ssh-|ecdsa-)') | list | length > 0
+        fail_msg: >-
+          KHONG CON KHOA QUAN TRI nao khac chua bi gioi han cho {{ goldcast_nguoi_trien_khai }}.
+          Them khoa ca nhan, kiem dang nhap bang no, roi chay lai.
+        quiet: true
+
+    - name: Gan tien to cong cho dong khoa Jenkins (giu chu thich)
+      ansible.builtin.lineinfile:
+        path: "{{ ansible_facts['getent_passwd'][goldcast_nguoi_trien_khai][4] }}/.ssh/authorized_keys"
+        regexp: '^.*?({{ cong_ssh_khoa | regex_escape }})(.*)$'
+        line: 'restrict,command="/usr/local/bin/goldcast-gate" \1\2'
+        backrefs: true
+        backup: true
