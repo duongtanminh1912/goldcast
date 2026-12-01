@@ -18,6 +18,11 @@ goldcast_khoa_trien_khai: []
 # `ssh deploy@<ip> 'sudo -n id && echo SUDO_OK'` tu may ca nhan va thay SUDO_OK.
 goldcast_toi_da_kiem_khoa: false
 
+# Cong SSH (muc 4.3). Chi dat true SAU mot lan deploy xanh qua cong; khi do can them
+#   -e "goldcast_khoa_jenkins='$(cat ~/.ssh/jenkins_deploy.pub)'"
+goldcast_gioi_han_khoa_jenkins: false
+goldcast_khoa_jenkins: ""
+
 # Chi ansible/check.sh dat true: container thu khong co systemd, khong duoc
 # swapon, sysctl hay sua netfilter. Cac buoc do bi bo qua, moi buoc khac van chay.
 goldcast_trong_container: false

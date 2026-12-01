@@ -9,7 +9,9 @@
 #   3. --check --diff tren may moi chay duoc, bao co thay doi, nhung khong ghi gi
 #   4. Ap dung that bang root, nhu lan dau tren VPS
 #   5. sshd nap cau hinh moi: root bi tu choi, deploy vao duoc va sudo duoc
-#   6. Chay lai bang deploy + sudo, roi --check: ca hai phai changed=0
+#   6. Cong SSH: tu choi khi khong con khoa quan tri / thieu khoa Jenkins; gioi han that
+#      khoa Jenkins: no chi chay duoc cong, khoa quan tri van vao shell va sudo
+#   7. Chay lai bang deploy + sudo, roi --check: ca hai phai changed=0
 set -eu
 cd "$(dirname "$0")/.."
 . ansible/images.env
@@ -32,17 +34,23 @@ docker run -d --name "$may" --network "$may" goldcast-ansible-target > /dev/null
 docker exec "$may" sh -ec 'ssh-keygen -q -t ed25519 -N "" -C check -f /tmp/khoa
   install -m 600 /tmp/khoa.pub /root/.ssh/authorized_keys'
 KHOA=$(docker exec "$may" sh -ec 'cat /tmp/khoa; rm -f /tmp/khoa /tmp/khoa.pub')
-export KHOA
+# Khoa gia lap khoa Jenkins (muc 4.1); chi them vao may thu o buoc cong SSH.
+docker exec "$may" ssh-keygen -q -t ed25519 -N "" -C jenkins -f /tmp/jenkins
+JENKINS=$(docker exec "$may" cat /tmp/jenkins)
+JENKINS_PUB=$(docker exec "$may" sh -ec 'cat /tmp/jenkins.pub; rm -f /tmp/jenkins /tmp/jenkins.pub')
+export KHOA JENKINS JENKINS_PUB
 
 # Chay $1 trong container cong cu, tai ansible/, voi ham `chay_playbook`:
 #   chay_playbook <changed: 0 | co> <tham so ansible-playbook...>
 # In dong PLAY RECAP va ten cac task da doi; ansible-playbook loi thi in toan bo log.
 trong_cong_cu() {
-  COPYFILE_DISABLE=1 tar -cf - ansible |
-    docker run --rm -i --network "$may" -e KHOA -e MAY_THU="$may" -e ANSIBLE_NOCOLOR=1 \
+  COPYFILE_DISABLE=1 tar -cf - ansible deploy/goldcast-gate.py |
+    docker run --rm -i --network "$may" -e KHOA -e JENKINS -e JENKINS_PUB -e MAY_THU="$may" -e ANSIBLE_NOCOLOR=1 \
       goldcast-ansible-tool sh -ec '
         mkdir /src; cd /src; tar -xf -; cd ansible
         install -d -m 700 ~/.ssh; printf "%s\n" "$KHOA" > ~/.ssh/id_ed25519; chmod 600 ~/.ssh/id_ed25519
+        printf "%s\n" "$JENKINS" > ~/.ssh/jenkins; chmod 600 ~/.ssh/jenkins
+        CONG_VARS="{\"goldcast_gioi_han_khoa_jenkins\": true, \"goldcast_khoa_jenkins\": \"$JENKINS_PUB\"}"
         SSH="ssh -o LogLevel=ERROR -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
         chay_playbook() {
           muon=$1; shift
@@ -100,8 +108,26 @@ trong_cong_cu '
   $SSH "deploy@$MAY_THU" "sudo -n id -u" | grep -qx 0 || { echo "deploy khong sudo duoc qua SSH" >&2; exit 1; }
   echo "    deploy vao duoc bang khoa va sudo -n duoc"
   phai_hong "KHONG CO KHOA" siet-ssh.yml -u deploy -b -e goldcast_toi_da_kiem_khoa=yes -e goldcast_nguoi_trien_khai=nobody
+  echo "==> Cong SSH: hai chot chan"
+  ADMIN_VARS="{\"goldcast_gioi_han_khoa_jenkins\": true, \"goldcast_khoa_jenkins\": \"$(ssh-keygen -y -f ~/.ssh/id_ed25519)\"}"
+  phai_hong "KHONG CON KHOA QUAN TRI" cong-ssh.yml -u deploy -b -e "$ADMIN_VARS"
+  phai_hong "KHOA JENKINS KHONG CO" cong-ssh.yml -u deploy -b -e "$CONG_VARS"'
+
+# Nhu muc 4.1: them khoa Jenkins (chua gioi han) cho user trien khai.
+docker exec "$may" sh -ec 'printf "%s\n" "$1" >> /home/deploy/.ssh/authorized_keys' sh "$JENKINS_PUB"
+
+trong_cong_cu '
+  echo "==> Gioi han khoa Jenkins vao cong"
+  chay_playbook co cong-ssh.yml -u deploy -b -e "$CONG_VARS"
+  if ra=$($SSH -o IdentitiesOnly=yes -i ~/.ssh/jenkins "deploy@$MAY_THU" id 2>&1); then
+    echo "Khoa Jenkins van chay duoc lenh tuy y: $ra" >&2; exit 1
+  fi
+  echo "$ra" | grep -q "goldcast-gate: refused" || { echo "Khong phai cong tu choi: $ra" >&2; exit 1; }
+  echo "    khoa Jenkins chi con chay duoc cong"
+  $SSH "deploy@$MAY_THU" "sudo -n id -u" | grep -qx 0 || { echo "Khoa quan tri mat quyen vao" >&2; exit 1; }
+  echo "    khoa quan tri van vao shell va sudo -n duoc"
   echo "==> Ap dung lan 2 (deploy + sudo): phai changed=0"
-  chay_playbook 0 site.yml -u deploy -b -e goldcast_toi_da_kiem_khoa=yes
+  chay_playbook 0 site.yml -u deploy -b -e goldcast_toi_da_kiem_khoa=yes -e "$CONG_VARS"
   echo "==> --check --diff sau khi da ap dung: phai changed=0"
-  chay_playbook 0 site.yml -u deploy -b -e goldcast_toi_da_kiem_khoa=yes --check --diff'
+  chay_playbook 0 site.yml -u deploy -b -e goldcast_toi_da_kiem_khoa=yes -e "$CONG_VARS" --check --diff'
 echo "Ansible OK"

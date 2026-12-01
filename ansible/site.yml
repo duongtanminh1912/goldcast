@@ -6,3 +6,6 @@
 
 - name: Siet SSH
   ansible.builtin.import_playbook: siet-ssh.yml
+
+- name: Cong SSH
+  ansible.builtin.import_playbook: cong-ssh.yml

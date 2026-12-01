@@ -381,7 +381,8 @@ cài được Ansible: chạy script hay playbook đều đưa máy về cùng m
 |---|---|---|
 | `deploy/dung-may-chu.sh` (+ 3.5, thư mục ở 3.7) | `ansible/dung-may-chu.yml` | `co_ban`, `swap`, `docker`, `nguoi_trien_khai`, `tuong_lua`, `kiem_lai` |
 | `deploy/siet-ssh.sh` | `ansible/siet-ssh.yml` | `siet_ssh` |
-| Cả hai, để chạy lại về sau | `ansible/site.yml` | |
+| `deploy/cai-cong-ssh.sh` (mục 4.3) | `ansible/cong-ssh.yml` | `cong_ssh` |
+| Cả ba, để chạy lại về sau | `ansible/site.yml` | |
 
 Tham số (user, kích thước swap, múi giờ...) nằm ở `ansible/group_vars/all.yml`,
 tương ứng các biến môi trường của script.
@@ -459,7 +460,11 @@ có `openssh-server` và `50-cloud-init.conf` bật mật khẩu như VPS) và k
 2. `--check --diff` trên máy mới chạy được và không ghi gì lên máy.
 3. Áp dụng `site.yml` bằng root, như lần đầu trên VPS.
 4. Gửi SIGHUP cho `sshd`: root bị từ chối, `deploy` vào được bằng khoá và `sudo -n` được.
-5. Chạy lại bằng `deploy` + sudo, rồi `--check`: cả hai phải `changed=0`.
+5. `cong-ssh.yml` dừng khi giới hạn sẽ khoá mất đường vào quản trị (khoá duy nhất) và khi
+   khoá Jenkins chưa có trong `authorized_keys`. Thêm một khoá Jenkins giả, giới hạn nó:
+   SSH bằng khoá đó chạy `id` phải bị `goldcast-gate: refused`, khoá quản trị vẫn vào shell
+   và `sudo -n` được.
+6. Chạy lại bằng `deploy` + sudo, rồi `--check`: cả hai phải `changed=0`.
 
 Container không có systemd và không có quyền kernel, nên biến
 `goldcast_trong_container` bỏ qua đúng những bước sau, và chúng chỉ được kiểm trên
@@ -591,6 +596,21 @@ chạy bình thường. Muốn gỡ giới hạn thì chạy `cai-cong-ssh.sh mo
 
 `khoa` từ chối chạy nếu trong `authorized_keys` không còn khoá nào **khác** chưa bị
 giới hạn, để bạn không tự khoá mình ra ngoài. Cập nhật cổng thì chạy lại `cai`.
+
+**Bằng Ansible** (mục 3.10), cùng thứ tự và cùng chốt an toàn:
+
+```bash
+cd ansible
+ansible-playbook cong-ssh.yml                     # bước 1: chỉ cài cổng
+# ... bước 2: một lần deploy xanh qua cổng ...
+ansible-playbook cong-ssh.yml -e goldcast_gioi_han_khoa_jenkins=true \
+  -e "goldcast_khoa_jenkins='$(cat ~/.ssh/jenkins_deploy.pub)'" --check --diff
+ansible-playbook cong-ssh.yml -e goldcast_gioi_han_khoa_jenkins=true \
+  -e "goldcast_khoa_jenkins='$(cat ~/.ssh/jenkins_deploy.pub)'"   # bước 3
+```
+
+`site.yml` cũng cài cổng; khi chạy lại nó sau bước 3 thì truyền cùng hai biến trên, nếu
+không playbook vẫn giữ nguyên giới hạn (nó không bao giờ gỡ) nhưng bỏ qua phần kiểm.
 Test: `scripts/tests/test_gate.py` (GitHub giả lập). `test_jenkins.py` đỏ nếu
 Jenkinsfile gửi lệnh SSH không qua cổng, hoặc tải lên tập file khác tập cổng chấp nhận.
 

@@ -1,0 +1,11 @@
+---
+# Tuong duong deploy/cai-cong-ssh.sh (muc 4.3). Lan dau chi cai cong:
+#   ansible-playbook cong-ssh.yml
+# Sau mot lan deploy xanh qua cong, gioi han khoa Jenkins:
+#   ansible-playbook cong-ssh.yml -e goldcast_gioi_han_khoa_jenkins=true \
+#     -e "goldcast_khoa_jenkins='$(cat ~/.ssh/jenkins_deploy.pub)'"
+- name: Cong SSH cho khoa Jenkins
+  hosts: all
+  become: true
+  roles:
+    - role: cong_ssh
