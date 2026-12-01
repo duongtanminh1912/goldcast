@@ -19,6 +19,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.HashSet;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -129,6 +131,11 @@ public class IngestService {
             byCode.put(instrument.getCode().toUpperCase(), instrument);
         }
 
+        // Ngay da co du lieu that, doc mot truy van moi chuoi va ngoai transaction: nguon
+        // tra theo tung ngay dung no de khong hoi lai nhung ngay da luu.
+        LocalDate since = LocalDate.now().minusDays(properties.ingest().historyDays() + 1L);
+        Map<String, Set<LocalDate>> realDates = new HashMap<>();
+
         List<Pass> passes = new ArrayList<>();
         for (PriceProvider provider : providers) {
             List<String> codes = active.stream()
@@ -145,8 +152,14 @@ public class IngestService {
                 continue;
             }
 
+            for (String code : codes) {
+                Instrument instrument = byCode.get(code.toUpperCase());
+                realDates.computeIfAbsent(code.toUpperCase(), key -> new HashSet<>(
+                        prices.findDatesSince(instrument.getId(), since, SyntheticSeedGenerator.SOURCE)));
+            }
             try {
-                passes.add(new Pass(provider, provider.fetch(codes, properties.ingest().historyDays()), null));
+                passes.add(new Pass(provider, provider.fetch(codes, properties.ingest().historyDays(),
+                        Map.copyOf(realDates)), null));
             } catch (RuntimeException ex) {
                 log.warn("Provider {} lỗi: {}", provider.id(), ex.getMessage());
                 passes.add(new Pass(provider, List.of(), new IngestReport.ProviderOutcome(
@@ -172,6 +185,7 @@ public class IngestService {
             }
             PriceProvider provider = pass.provider();
             List<ProviderQuote> quotes = pass.quotes();
+            dropSyntheticHistory(quotes, byCode);
             WriteResult result = write(quotes, byCode, provider.id());
             totalInserted.addAndGet(result.inserted());
             totalUpdated.addAndGet(result.updated());
@@ -195,10 +209,31 @@ public class IngestService {
     }
 
     /**
+     * Khi mot chuoi nhan duoc du lieu that, xoa lich su mo phong cua chinh chuoi do trong
+     * cung transaction. Tron diem gia that voi diem sinh ra se lam hong ca bieu do lan du bao.
+     */
+    private void dropSyntheticHistory(List<ProviderQuote> quotes, Map<String, Instrument> byCode) {
+        Set<String> codes = new HashSet<>();
+        for (ProviderQuote quote : quotes) {
+            codes.add(quote.instrumentCode().toUpperCase());
+        }
+        for (String code : codes) {
+            Instrument instrument = byCode.get(code);
+            if (instrument == null) {
+                continue;
+            }
+            int removed = prices.deleteByInstrumentAndSource(instrument.getId(), SyntheticSeedGenerator.SOURCE);
+            if (removed > 0) {
+                log.info("{}: co du lieu that, xoa {} diem mo phong", code, removed);
+            }
+        }
+    }
+
+    /**
      * Fills in any instrument that still has no history at all.
      *
-     * <p>Only empty series are seeded. A later provider pass can add real data
-     * beside this history; existing synthetic points are not automatically deleted.
+     * <p>Only empty series are seeded. Once a provider delivers real data for a series,
+     * {@link #dropSyntheticHistory} removes the seeded points in the same transaction.
      */
     private int seedEmptySeries(List<Instrument> active, Map<String, Instrument> byCode,
                                 AtomicInteger totalInserted) {

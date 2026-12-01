@@ -56,7 +56,7 @@ Trình duyệt
     │  HTML (SSR) + proxy chỉ đọc /api/v1/market/world/live
 Next.js 15 (App Router, TypeScript, Tailwind, Recharts)
     │  REST /api/v1, chỉ gọi từ phía máy chủ
-Spring Boot 3.3 · Java 21  ──►  Stooq, SJC, FRED (ingest hằng giờ) · Gold API (mỗi phút)
+Spring Boot 3.3 · Java 21  ──►  currency-api, Vietcombank, PNJ, FRED (ingest hằng giờ) · Gold API (mỗi phút)
     │  JPA/JDBC + Flyway
 PostgreSQL 16
 ```
@@ -69,7 +69,7 @@ goldcast/
 ├── backend/src/main/java/vn/goldcast/
 │   ├── forecast/    Mô hình dự báo, backtest, khoảng tin cậy   ← không phụ thuộc Spring
 │   ├── analytics/   Chỉ báo kỹ thuật                            ← không phụ thuộc Spring
-│   ├── ingest/      PriceProvider (Stooq, SJC), parser, scheduler, seed mô phỏng
+│   ├── ingest/      PriceProvider theo ngày (currency-api, Vietcombank, PNJ), parser, scheduler, seed mô phỏng
 │   ├── market/      Quy đổi đơn vị, lịch giao dịch, tổng hợp, độ mới dữ liệu
 │   │   └── live/    Giá XAU/USD theo phút (bảng riêng, có retention)
 │   ├── macro/       Lợi suất thực, chỉ số USD từ FRED cho mô hình ARX
@@ -84,6 +84,7 @@ goldcast/
 ├── docker-compose{,.ci,.prod}.yml           Dev · G2 · production
 ├── scripts/         G2, smoke, release/rollback, bootstrap, backup, probe ngoài và test của chúng
 ├── deploy/          Caddyfile, host key VPS đã ghim, cổng SSH của khoá Jenkins, script dựng máy chủ, script siết SSH
+├── ansible/         Playbook khai báo tương đương hai script dựng máy và siết SSH, check.sh của nó
 ├── jenkins/         Image Jenkins, job backup và diễn tập rollback
 ├── monitoring/      Prometheus, Alertmanager, Grafana, luật cảnh báo, SLO, Watchdog
 └── docs/huong-dan.md
@@ -130,13 +131,24 @@ curl "http://localhost:8080/api/v1/forecast/XAUUSD?model=AUTO&horizon=14" | jq
 
 | Chuỗi | Nguồn | Lịch sử |
 |-------|-------|---------|
-| XAU/USD, USD/VND (ngày) | Stooq (CSV) | Nhiều năm, một request lấy cả chuỗi |
-| Vàng miếng SJC | Feed XML công khai của SJC | **Chỉ có giá ngày hiện tại** |
+| XAU/USD (ngày) | [fawazahmed0/exchange-api](https://github.com/fawazahmed0/exchange-api) qua jsDelivr (dự phòng Cloudflare Pages) | Từ 02/03/2024 |
+| USD/VND (ngày) | API tỷ giá Vietcombank, tỷ giá bán | Nhiều năm |
+| Vàng miếng SJC (TP.HCM, Hà Nội), vàng nhẫn PNJ 999,9 | Lịch sử bảng giá PNJ | Nhiều năm, lần cập nhật cuối của mỗi ngày |
 | XAU/USD (phút) | [Gold API](https://gold-api.com/docs) | Tích luỹ từ lúc chạy, giữ 30 ngày |
 | Lợi suất thực 10 năm Mỹ, chỉ số USD rộng | [FRED](https://fred.stlouisfed.org/) (`DFII10`, `DTWEXBGS`) | Khoảng 3 năm; chỉ là biến đầu vào của mô hình |
 
-SJC không có endpoint lịch sử, nên chuỗi trong nước dày lên dần kể từ lúc hệ thống
-chạy; trước đó API trả 422 chứ không đoán.
+Cả ba nguồn trả **một ngày mỗi request**. `DailyBackfill` chọn ngày cần hỏi: ngày mới
+nhất trước, bỏ thứ Bảy/Chủ nhật, bỏ ngày đã có dữ liệu thật, luôn hỏi lại vài ngày gần
+nhất (đại lý sửa giá trong ngày). Mỗi lần ingest hỏi tối đa
+`APP_PROVIDERS_BACKFILL_REQUESTS_PER_RUN` ngày (mặc định 120) cho mỗi nguồn, nên lịch sử
+đầy dần trong vài giờ đầu; ba lỗi liên tiếp thì nguồn đó dừng lượt này. Mỗi parser kiểm
+ngày trong phản hồi phải đúng ngày đã hỏi, để một nguồn lờ tham số ngày không thể gán giá
+hôm nay cho cả nghìn ngày cũ. Lịch sử chưa đủ thì API trả 422 chứ không đoán.
+
+Stooq và feed XML của SJC (nguồn cũ) chặn client tự động bằng thử thách JavaScript và
+Cloudflare 403 từ tháng 10/2026; production khi đó chỉ còn dữ liệu mô phỏng. Migration V6
+chuyển các chuỗi sang nguồn mới. Trên production, ingest lúc khởi động chạy ở luồng nền
+để readiness và ngân sách deploy không phụ thuộc mạng ngoài.
 
 Hai chuỗi vĩ mô nằm ở bảng riêng `macro_observation` (lợi suất thực có thể âm nên không
 dùng chung bảng giá) và không hiện trên giao diện thị trường. FRED được gọi sau khi dữ liệu
@@ -146,20 +158,18 @@ Giá theo phút nằm ở bảng riêng `live_gold_quote` và **không bao giờ
 ngày dùng cho dự báo. Tuổi giá luôn tính từ timestamp của nguồn; khi nguồn lỗi,
 giao diện giữ giá gần nhất và hiện rõ giá đã cũ.
 
-Thêm nguồn mới là **thêm một implementation `PriceProvider` và một migration
-INSERT**, không sửa `IngestService`. Parser SJC duyệt toàn bộ cây XML tìm
-`buy`/`sell` thay vì bám một XPath cố định (XPath cứng hỏng âm thầm: trả về rỗng
-và trông như "đang yên ắng"). Parser cũng chuẩn hoá đơn vị đồng/nghìn đồng: nhân
-1000 tới khi giá hợp lý, không thì **bỏ dòng**. Một dòng bị bỏ tốt hơn một dòng
-sai ba chữ số.
+Thêm nguồn mới là **thêm một implementation `PriceProvider` (nguồn theo ngày thì kế
+thừa `DailyFeedProvider`) và một migration** gán `instrument.source`, không sửa
+`IngestService`. Parser chỉ nhận giá trong khoảng hợp lý (ví dụ 10 triệu đến 1 tỷ
+đồng/lượng), ngoài khoảng thì **bỏ dòng**. Một dòng bị bỏ tốt hơn một dòng sai ba chữ số.
 
 ### Dữ liệu mô phỏng
 
 - Chỉ thêm vào chuỗi **hoàn toàn trống** sau ingest; mọi dòng gắn `source = "synthetic"`.
 - Có tính xác định. Chuỗi trong nước được suy ra từ thế giới + tỷ giá mô phỏng
   cộng một mức chênh lệch trôi dần, nên quy đổi và chênh lệch vẫn nhất quán.
-- Nguồn thật phục hồi sau đó thì dữ liệu thật và mô phỏng cùng tồn tại; tắt seed
-  không xoá điểm mô phỏng đã lưu.
+- Khi một chuỗi nhận được dữ liệu thật, mọi điểm mô phỏng của chuỗi đó bị xoá trong
+  cùng giao dịch ghi, để biểu đồ và dự báo không trộn giá thật với giá sinh ra.
 - Compose dev bật seed, Compose production tắt.
 
 ---
@@ -261,6 +271,7 @@ mvn -f backend/pom.xml test                          # một test: -Dtest=Foreca
 python3 -m unittest discover -s scripts/tests -v     # release, rollback, backup, monitoring
 node --test scripts/tests/test_*.mjs                 # probe G3, probe ngoài, snapshot bootstrap
 sh monitoring/check.sh                               # promtool/amtool, định tuyến cảnh báo
+sh ansible/check.sh                                  # ansible-lint, áp dụng playbook hai lần lên container
 (cd frontend && npm ci && npm run typecheck)
 ```
 
@@ -311,12 +322,18 @@ git push
 **G1 — kiểm code.** Ngoài unit test, [`ApiContractTest`](backend/src/test/java/vn/goldcast/api/dto/ApiContractTest.java)
 so tên từng trường của DTO Java với kiểu TypeScript. Kiểu TypeScript bị xoá lúc
 biên dịch, nên thiếu cổng này thì đổi tên một trường ở backend vẫn để `mvn test`
-và `tsc` xanh, còn người dùng thấy ô trống.
+và `tsc` xanh, còn người dùng thấy ô trống. [`ansible/check.sh`](ansible/check.sh)
+áp dụng playbook dựng máy hai lần lên một container Ubuntu dùng một lần và đỏ nếu
+lần hai còn thay đổi gì.
 
 **G2 — kiểm image trước deploy.** Dùng đúng digest sẽ triển khai, dựng Compose riêng
-để kiểm cài mới và nâng cấp từ schema V1 có dữ liệu mẫu: 39 phép thử bất biến API (gồm
-`ARX_MACRO` trên dữ liệu vĩ mô mô phỏng) và ba trang SSR. Ví dụ `worldVndPerGram × troyOunceInGrams` phải bằng `usdPerOunce × vndPerUsd`,
-nên công thức quy đổi sai là lộ ngay.
+để kiểm cài mới, nâng cấp từ schema V1 có dữ liệu mẫu, và nâng cấp từ **bản backup
+production mới nhất**. Mỗi ca chạy 39 phép thử bất biến API (gồm `ARX_MACRO` trên dữ
+liệu vĩ mô mô phỏng) và ba trang SSR. Ví dụ `worldVndPerGram × troyOunceInGrams` phải
+bằng `usdPerOunce × vndPerUsd`, nên công thức quy đổi sai là lộ ngay. Thêm vào đó:
+- một **trình duyệt thật** (Playwright) kiểm những gì chỉ hiện khi JavaScript chạy;
+- **bản production đang chạy** phải vẫn chạy được trên schema mới. Rollback không
+  phục hồi DB, nên migration phá tương thích bị chặn ngay tại đây.
 → [`scripts/g2.sh`](scripts/g2.sh) · [`scripts/smoke.mjs`](scripts/smoke.mjs)
 
 **G3 — xác minh production.** Image ID đúng digest, readiness, các trang HTTPS qua
@@ -326,7 +343,9 @@ phải dò lỗi qua câu chữ tiếng Việt. Jenkins SSH vào VPS với host 
 [`deploy/known_hosts`](deploy/known_hosts).
 → [`scripts/release.sh`](scripts/release.sh)
 
-**Hạ tầng:** một VPS Ubuntu 24.04 dựng bằng script chạy lại được ([`deploy/`](deploy/)),
+**Hạ tầng:** một VPS Ubuntu 24.04 mô tả bằng playbook Ansible khai báo ([`ansible/`](ansible/),
+xem trước bằng `--check --diff`, G1 áp dụng hai lần lên container và đòi lần hai `changed=0`),
+script shell ở [`deploy/`](deploy/) giữ làm đường dự phòng;
 Caddy tự cấp HTTPS, chỉ mở 22/80/443, triển khai bằng user `deploy` không phải root.
 Backup DB và cấu hình release chạy hằng đêm ra ngoài VPS, có phục hồi thử.
 
@@ -350,11 +369,11 @@ Cách dựng và vận hành từng phần: [docs/huong-dan.md](docs/huong-dan.m
 | Lịch giao dịch chỉ bỏ thứ Bảy/Chủ nhật | Chưa có ngày lễ Việt Nam; nhãn ngày quanh Tết có thể lệch |
 | Monitoring đầy đủ chạy trên máy Mac cá nhân | Mac tắt thì Watchdog báo và probe GitHub vẫn kiểm site, nhưng luật chi tiết (VPS, dữ liệu, backup) tạm ngừng |
 | Chưa có log tập trung, tracing | Log chỉ nằm trong Docker trên VPS; SLO chỉ đo được khi bộ giám sát trên Mac chạy, cửa sổ 7 ngày theo retention |
-| Hạ tầng dựng bằng script shell, chưa có IaC | Dựng lại được nhưng không có trạng thái khai báo như Terraform |
+| IaC chỉ phủ bên trong máy chủ (Ansible), chưa có Terraform | Thuê VPS, DNS và host key vẫn làm tay; `ufw enable`, `swapon`, `sysctl -w` và reload `sshd` chỉ chạy trên VPS thật, container thử của G1 bỏ qua chúng |
 | Một máy chủ, không dự phòng | Máy chết là dịch vụ chết; mỗi lần deploy gián đoạn vài giây |
-| Rollback không phục hồi DB | Migration phải tương thích với bản ứng dụng trước |
-| G2 nâng cấp từ baseline V1 và dữ liệu mẫu | Chưa bao phủ mọi phiên bản cũ và dữ liệu production |
+| Rollback không phục hồi DB | Migration phải tương thích với bản trước; G2 kiểm bằng cách chạy bản production trên schema mới (bỏ qua khi site không trả lời) |
+| G2 nâng cấp từ dữ liệu backup | Dữ liệu chỉ mới như lần backup cuối; máy chưa có backup thì bỏ qua |
 | Khoá deploy không passphrase, Jenkins gắn `docker.sock` | Trên VPS khoá chỉ chạy được cổng SSH, cấu hình phải khớp GitHub `main`; nhưng image Jenkins đẩy lên GHCR chưa được ký ngoài máy Jenkins |
-| Chưa kiểm trình duyệt tự động | G2/G3 kiểm HTML từ server, chưa kiểm tương tác JavaScript |
+| Kiểm trình duyệt chỉ ở G2 | G3 trên production vẫn chỉ đọc HTML từ server |
 
 Đây không phải lời khuyên đầu tư và không thay thế giá niêm yết chính thức tại quầy.

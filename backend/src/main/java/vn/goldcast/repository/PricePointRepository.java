@@ -2,6 +2,7 @@ package vn.goldcast.repository;
 
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import vn.goldcast.domain.PricePoint;
@@ -38,4 +39,17 @@ public interface PricePointRepository extends JpaRepository<PricePoint, Long> {
             + "and p.observedOn >= :from")
     List<PricePoint> findSince(@Param("instrumentId") Long instrumentId,
                                @Param("from") LocalDate from);
+
+    /** Ngay da co du lieu tu nguon khac {@code excludedSource}, de nguon theo ngay khong hoi lai. */
+    @Query("select p.observedOn from PricePoint p where p.instrument.id = :instrumentId "
+            + "and p.observedOn >= :from and p.source <> :excludedSource")
+    List<LocalDate> findDatesSince(@Param("instrumentId") Long instrumentId,
+                                   @Param("from") LocalDate from,
+                                   @Param("excludedSource") String excludedSource);
+
+    /** Xoa cac dong cua mot nguon trong mot chuoi, vi du du lieu mo phong khi da co du lieu that. */
+    @Modifying(flushAutomatically = true)
+    @Query("delete from PricePoint p where p.instrument.id = :instrumentId and p.source = :source")
+    int deleteByInstrumentAndSource(@Param("instrumentId") Long instrumentId,
+                                    @Param("source") String source);
 }

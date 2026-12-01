@@ -39,7 +39,7 @@ Thay bằng giá trị của bạn. Khi đổi, sửa cả các chỗ cố đị
 
 | Đổi gì | Sửa ở đâu |
 |---|---|
-| IP máy chủ | `VPS` trong `Jenkinsfile`; mặc định `--host`/`--ssh-host` của `scripts/backup.py`, `monitoring/configure.py`, `monitoring/create-forward-key.py` (hoặc truyền tham số khi chạy) |
+| IP máy chủ | Chạy `python3 deploy/doi-vps.py <ip-mới>`: đổi `deploy/vps.env` (nguồn duy nhất) cùng mọi bản sao (`VPS` trong `Jenkinsfile`, mặc định `--host`/`--ssh-host` của `scripts/backup.py`, `monitoring/configure.py`, `monitoring/create-forward-key.py`, `ansible_host` trong `ansible/inventory.example.yml`, biến `IP` trong tài liệu này). Sau đó ghim host key mới vào `deploy/known_hosts` (mục 9.3). `scripts/tests/test_vps_address.py` đỏ nếu còn chỗ nào lệch |
 | Registry / tài khoản GitHub | `REG` trong `Jenkinsfile`; hai repository cho phép trong `validate_manifest` của `scripts/release.sh` |
 | Tên miền | `deploy/Caddyfile`; `public_base` trong `scripts/release.sh`; URL trong `scripts/backup-remote.sh`, `monitoring/prometheus/prometheus.yml`, `monitoring/vps/collect.py` |
 
@@ -99,6 +99,7 @@ Toàn bộ G1 (giống check `backend-test` trên GitHub Actions) còn gồm:
 ```bash
 python3 -m unittest discover -s scripts/tests -v
 sh monitoring/check.sh
+sh ansible/check.sh          # playbook dựng máy, áp dụng hai lần lên container (mục 3.10)
 (cd frontend && npm ci && npm run typecheck)
 node --test scripts/tests/test_*.mjs
 ```
@@ -220,6 +221,9 @@ ssh root@$IP "apt-get update -qq && apt-get install -y -qq git && \
   git clone https://github.com/$REPO.git /root/goldcast && ls /root/goldcast/deploy"
 ssh root@$IP 'bash /root/goldcast/deploy/dung-may-chu.sh 2>&1 | tee /root/dung-may-chu.log'
 ```
+
+Muốn trạng thái khai báo và xem trước được bằng `--check --diff`, dùng playbook
+Ansible ở mục 3.10 thay cho bước này, 3.5 và 3.6; script vẫn là đường dự phòng.
 
 Đọc `deploy/dung-may-chu.sh` trước khi chạy. Script làm sáu việc: đặt múi giờ,
 tạo swap 2 GB, cài Docker, tạo user `deploy`, mở ufw cho 22/80/443, rồi in lại
@@ -362,6 +366,124 @@ Bootstrap xác minh readiness, image ID, `RELEASE_ID` công khai qua
 `/api/release` và các trang HTTPS rồi mới ghi con trỏ. Lỗi thì sửa nguyên nhân
 và chạy lại; không tự tạo `.last-good-release`.
 
+### 3.10 Dựng máy bằng Ansible thay cho script
+
+`ansible/` mô tả đúng trạng thái máy chủ mà hai script ở `deploy/` tạo ra, cộng
+sudo cho `deploy` (mục 3.5) và thư mục rỗng `/opt/goldcast` (mục 3.7), dưới dạng
+khai báo. Mỗi task đọc trạng thái trước và chỉ đổi khi máy khác mô tả, nên chạy
+lại báo `changed=0`, còn `--check --diff` cho xem trước mọi thay đổi mà không ghi
+gì. Playbook chỉ dùng module `ansible.builtin`, không cần collection nào.
+
+Hai script **vẫn giữ nguyên làm đường dự phòng**, ví dụ khi máy cá nhân không
+cài được Ansible: chạy script hay playbook đều đưa máy về cùng một trạng thái.
+
+| Script | Playbook | Role |
+|---|---|---|
+| `deploy/dung-may-chu.sh` (+ 3.5, thư mục ở 3.7) | `ansible/dung-may-chu.yml` | `co_ban`, `swap`, `docker`, `nguoi_trien_khai`, `tuong_lua`, `kiem_lai` |
+| `deploy/siet-ssh.sh` | `ansible/siet-ssh.yml` | `siet_ssh` |
+| `deploy/cai-cong-ssh.sh` (mục 4.3) | `ansible/cong-ssh.yml` | `cong_ssh` |
+| Cả ba, để chạy lại về sau | `ansible/site.yml` | |
+
+Tham số (user, kích thước swap, múi giờ...) nằm ở `ansible/group_vars/all.yml`,
+tương ứng các biến môi trường của script.
+
+Cài ansible-core trên máy cá nhân, đúng phiên bản `ansible/check.sh` kiểm:
+
+```bash
+python3 -m venv ~/.venvs/ansible
+~/.venvs/ansible/bin/pip install 'ansible-core==2.20.11'
+export PATH="$HOME/.venvs/ansible/bin:$PATH"
+cd ansible && cp inventory.example.yml inventory.yml   # sửa ansible_host nếu đổi IP
+```
+
+`inventory.yml` không được commit, và trong đó không có bí mật: xác thực chỉ
+bằng khoá SSH. Host key lấy từ `deploy/known_hosts` (mục 4.2), nên máy lạ trả lời
+ở cùng IP làm kết nối đỏ. Với máy mới, cập nhật file đó trước.
+
+**Máy mới**, thay cho 3.4 và 3.5 (sau 3.3, khi root còn vào được bằng khoá).
+Luôn xem trước rồi mới áp dụng:
+
+```bash
+ansible-playbook dung-may-chu.yml -u root --check --diff
+ansible-playbook dung-may-chu.yml -u root
+ssh deploy@$IP 'sudo -n id && echo SUDO_OK'
+```
+
+**Kiểm:** dòng `PLAY RECAP` có `failed=0`. Role `kiem_lai` tự kiểm và đỏ nếu sai:
+Docker và Compose chạy được, `deploy` thuộc nhóm `docker`, múi giờ, swap đúng kích
+thước, NTP bật, ufw active và mở 22/80/443. Chạy lại lệnh thứ hai phải ra
+`changed=0`. Lệnh cuối ra `uid=0(root)` kèm `SUDO_OK`.
+
+**Siết SSH**, thay cho 3.6. Vẫn cần hai cửa sổ: cửa sổ A giữ `ssh root@$IP` làm
+đường lui. Cửa sổ B chạy bằng `deploy` + sudo như trong inventory, nên chính việc
+playbook kết nối được đã chứng minh khoá của `deploy` dùng được:
+
+```bash
+ansible-playbook siet-ssh.yml -e goldcast_toi_da_kiem_khoa=yes --check --diff
+ansible-playbook siet-ssh.yml -e goldcast_toi_da_kiem_khoa=yes
+ssh deploy@$IP 'echo VAO_DUOC'
+```
+
+Ra `VAO_DUOC` thì mới đóng cửa sổ A; không ra thì hoàn tác như ở 3.6. Các lớp an
+toàn của script được giữ nguyên:
+
+- Thiếu `-e goldcast_toi_da_kiem_khoa=yes` thì dừng với `DUNG LAI`; user triển
+  khai không tồn tại hoặc `authorized_keys` không có khoá nào thì dừng với
+  `KHONG CO KHOA`. Cả hai chạy trước mọi thay đổi.
+- `Include` được đưa lên dòng 1 của `sshd_config` (bản gốc giữ ở
+  `sshd_config.truoc-goldcast`), và drop-in vẫn là `01-goldcast.conf` để đọc
+  trước `50-cloud-init.conf`.
+- Cả hai file được ghi qua `validate: sshd -t -f %s`: cấu hình sai thì file không
+  bị thay. Handler chạy `sshd -t` trên toàn bộ cấu hình rồi mới
+  `systemctl reload ssh` (reload, không restart). Sau đó playbook hỏi `sshd -T` và
+  đỏ nếu một trong bốn giá trị sai.
+
+**Chạy lại về sau**, ví dụ sau khi sửa playbook hoặc nghi máy bị sửa tay:
+
+```bash
+ansible-playbook site.yml -e goldcast_toi_da_kiem_khoa=yes --check --diff
+ansible-playbook site.yml -e goldcast_toi_da_kiem_khoa=yes
+```
+
+**Kiểm:** máy đúng mô tả thì cả hai ra `changed=0`; khác 0 thì `--diff` chỉ đúng
+chỗ lệch. Ba chỗ playbook cố ý khác script để chạy lại an toàn: khoá của root chỉ
+được sao sang `deploy` khi `authorized_keys` của `deploy` còn rỗng (script ghi đè,
+sẽ xoá khoá Jenkins của mục 4.1); `mkswap` chỉ chạy khi file chưa có chữ ký swap;
+kho và gói Docker luôn được đảm bảo, thay vì bỏ qua khi đã có lệnh `docker`.
+
+**Cổng G1.** `sh ansible/check.sh` chỉ cần Docker và không bao giờ kết nối máy chủ
+thật. Nó chạy `ansible-lint` (profile `production`) và `--syntax-check`, rồi dựng
+một container `ubuntu:24.04` dùng một lần (ghim digest trong `ansible/images.env`,
+có `openssh-server` và `50-cloud-init.conf` bật mật khẩu như VPS) và kiểm theo thứ tự:
+
+1. `siet-ssh.yml` dừng khi thiếu biến, và khi `deploy` chưa có khoá.
+2. `--check --diff` trên máy mới chạy được và không ghi gì lên máy.
+3. Áp dụng `site.yml` bằng root, như lần đầu trên VPS.
+4. Gửi SIGHUP cho `sshd`: root bị từ chối, `deploy` vào được bằng khoá và `sudo -n` được.
+5. `cong-ssh.yml` dừng khi giới hạn sẽ khoá mất đường vào quản trị (khoá duy nhất) và khi
+   khoá Jenkins chưa có trong `authorized_keys`. Thêm một khoá Jenkins giả, giới hạn nó:
+   SSH bằng khoá đó chạy `id` phải bị `goldcast-gate: refused`, khoá quản trị vẫn vào shell
+   và `sudo -n` được.
+6. Chạy lại bằng `deploy` + sudo, rồi `--check`: cả hai phải `changed=0`.
+
+Container không có systemd và không có quyền kernel, nên biến
+`goldcast_trong_container` bỏ qua đúng những bước sau, và chúng chỉ được kiểm trên
+VPS thật (role `kiem_lai`): `timedatectl set-ntp`, bật dịch vụ `unattended-upgrades`
+và `docker`, `swapon`, `sysctl -w`, `ufw --force enable` và `systemctl reload ssh`.
+Mọi bước khác vẫn chạy thật trong container: cài gói và Docker từ kho chính thức,
+múi giờ, cấp phát và `mkswap` swapfile (64M cho nhanh), `fstab`, `sysctl.conf`,
+user, khoá, sudoers qua `visudo`, rule ufw, `Include` và drop-in sshd qua `sshd -t`.
+
+Thử phá để thấy cổng chặn: xoá dòng `when: swap_chu_ky.stdout != 'swap'` trong
+`ansible/roles/swap/tasks/main.yml` (mkswap chạy mỗi lần, đổi UUID swap):
+
+```bash
+sh ansible/check.sh
+```
+
+**Kiểm:** lần chạy bằng `deploy` liệt kê `doi: swap : Dinh dang /swapfile` và
+dừng với `playbook khong idempotent`. Hoàn nguyên bằng `git restore ansible/`.
+
 ---
 
 ## 4. Cho Jenkins tự deploy
@@ -474,6 +596,21 @@ chạy bình thường. Muốn gỡ giới hạn thì chạy `cai-cong-ssh.sh mo
 
 `khoa` từ chối chạy nếu trong `authorized_keys` không còn khoá nào **khác** chưa bị
 giới hạn, để bạn không tự khoá mình ra ngoài. Cập nhật cổng thì chạy lại `cai`.
+
+**Bằng Ansible** (mục 3.10), cùng thứ tự và cùng chốt an toàn:
+
+```bash
+cd ansible
+ansible-playbook cong-ssh.yml                     # bước 1: chỉ cài cổng
+# ... bước 2: một lần deploy xanh qua cổng ...
+ansible-playbook cong-ssh.yml -e goldcast_gioi_han_khoa_jenkins=true \
+  -e "goldcast_khoa_jenkins='$(cat ~/.ssh/jenkins_deploy.pub)'" --check --diff
+ansible-playbook cong-ssh.yml -e goldcast_gioi_han_khoa_jenkins=true \
+  -e "goldcast_khoa_jenkins='$(cat ~/.ssh/jenkins_deploy.pub)'"   # bước 3
+```
+
+`site.yml` cũng cài cổng; khi chạy lại nó sau bước 3 thì truyền cùng hai biến trên, nếu
+không playbook vẫn giữ nguyên giới hạn (nó không bao giờ gỡ) nhưng bỏ qua phần kiểm.
 Test: `scripts/tests/test_gate.py` (GitHub giả lập). `test_jenkins.py` đỏ nếu
 Jenkinsfile gửi lệnh SSH không qua cổng, hoặc tải lên tập file khác tập cổng chấp nhận.
 
@@ -484,7 +621,9 @@ bộ luồng; nhánh khác `main` (hoặc PR) dừng sau G2.
 
 - **G1:** test Java (gồm hợp đồng API và công thức quy đổi), TypeScript
   typecheck, bộ test release/rollback/backup bằng `python:3.13-alpine`, test
-  probe/snapshot bằng Node 22, và `monitoring/check.sh` (promtool/amtool).
+  probe/snapshot bằng Node 22, `monitoring/check.sh` (promtool/amtool), và
+  `ansible/check.sh` (lint playbook dựng máy, áp dụng hai lần lên container
+  Ubuntu dùng một lần, lần hai phải `changed=0`; mục 3.10).
   Container test không được gắn Docker socket. Khác với GitHub Actions (chạy trên
   cả repo), Jenkins chỉ đưa vào container Python những gì lệnh `tar` liệt kê
   (`scripts monitoring deploy Jenkinsfile docker-compose.prod.yml docker-compose.ci.yml`).
@@ -494,16 +633,42 @@ bộ luồng; nhánh khác `main` (hoặc PR) dừng sau G2.
   chốt `RELEASE_ID` và hai digest vào artifact `release.env`.
 - **G2:** `scripts/g2.sh` dựng `docker-compose.ci.yml` trên Docker của Jenkins,
   project riêng cho mỗi build, DB riêng, không publish cổng, provider ngoài tắt
-  và seed mô phỏng bật để kết quả lặp lại được. Hai ca:
+  và seed mô phỏng bật để kết quả lặp lại được. Ba ca:
   - *Cài mới:* Flyway khởi tạo, kiểm lịch sử migration, 39 bất biến API trong
     `scripts/smoke.mjs` (ví dụ `worldVndPerGram × troyOunceInGrams` phải bằng
     `usdPerOunce × vndPerUsd`), dự báo NAIVE và ba trang SSR qua Caddy. Migration
-    V5 phải đã xoá hai index trùng (`to_regclass` của chúng là NULL).
-  - *Nâng cấp:* tạo DB ở Flyway target V1, nạp `scripts/fixtures/upgrade-v1.sql`,
+    V5 phải đã xoá hai index trùng (`to_regclass` của chúng là NULL). Sau đó:
+    - **Trình duyệt thật** (`scripts/check-browser.mjs`, Chromium qua Playwright,
+      service `browser`) kiểm những gì chỉ hiện khi JavaScript chạy:
+      - thẻ giá phút có USD/oz và ≈ VND/lượng, khớp công thức với tỷ giá trên trang;
+      - biểu đồ lịch sử vẽ được đường;
+      - chuyển tab sang chuỗi khác phía trình duyệt;
+      - bảng dự báo có đủ 7 bước;
+      - trang 404;
+      - không có lỗi JavaScript.
+
+      Tiếp theo G2 dừng backend: trang phải trả 500, và sau khi JS chạy, `error.tsx`
+      phải hiện "Không tải được dữ liệu" kèm mã lỗi.
+    - **Tương thích rollback:** rollback chỉ đổi image, không đổi DB. Vì vậy
+      **bản production đang chạy** (lấy qua `/api/release`; đó chính là đích
+      rollback) được chạy lại trên DB mà bản mới vừa migrate, kiểm bằng
+      `smoke.mjs` và `check-pages.mjs` **của commit cũ** (`git show`). Nhờ vậy
+      quy tắc "migration phải tương thích với bản trước" trở thành một cổng kiểm
+      tra. Site không trả lời thì G2 in `WARNING` và bỏ qua bước này, để vẫn deploy
+      được bản sửa trong lúc có sự cố.
+  - *Nâng cấp từ V1:* tạo DB ở Flyway target V1, nạp `scripts/fixtures/upgrade-v1.sql`,
     rồi chạy cùng image ở target mới nhất; `assert-upgrade.sql` kiểm dữ liệu cũ
     còn nguyên, smoke và các trang phải đạt lại.
+  - *Nâng cấp từ backup production:* lấy bản `goldcast-backup-*` mới nhất trong
+    volume `goldcast-private-backups` mà `backup.py` đã kiểm (`verification.json`
+    khôi phục đạt, SHA-256 của `database.dump` khớp). G2 chỉ đọc volume này và
+    chỉ đọc `database.dump`, không đọc `runtime.env` hay `production.env`.
+    `pg_restore` bản dump vào DB tạm, rồi bản mới migrate lên; smoke và các trang
+    phải đạt. Ingest vẫn bật với mọi nguồn ngoài tắt, nên chỉ chuỗi còn rỗng được
+    nạp dữ liệu mô phỏng (ví dụ dữ liệu vĩ mô mà bản backup trước V4 chưa có). Máy
+    chưa có backup nào thì G2 in `WARNING` và bỏ qua ca này.
 
-  Cả hai ca kiểm mô hình `ARX_MACRO` trên dữ liệu vĩ mô mô phỏng (FRED tắt trong
+  Mọi ca đều kiểm mô hình `ARX_MACRO` trên dữ liệu vĩ mô mô phỏng (FRED tắt trong
   G2, mục 6.6), kiểm feed giá phút bằng nguồn HTTP giả lập (mục 8) và đối chiếu
   `RELEASE_ID` frontend/backend qua `/api/release`. PostgreSQL/Caddy ghim digest
   như production. Container, mạng và dữ liệu tạm được dọn khi kết thúc.
@@ -639,8 +804,8 @@ chỉ ghi vào log của container frontend, không hiện cho người xem.
 
 `MarketSummary.warnings` cảnh báo từng mã khi thiếu dữ liệu, ngày quan sát ở
 tương lai, hoặc chậm hơn **hai ngày công bố** theo múi giờ `Asia/Ho_Chi_Minh`.
-XAUUSD và tỷ giá bỏ thứ Bảy/Chủ nhật; vàng trong nước tính mọi ngày. Chưa có
-lịch ngày lễ. Chuỗi trong nước có dữ liệu synthetic cũng bị cảnh báo.
+Mọi chuỗi chỉ lưu ngày làm việc (lịch sử PNJ không có Chủ nhật), nên độ mới bỏ
+thứ Bảy/Chủ nhật cho cả vàng trong nước. Chưa có lịch ngày lễ. Chuỗi trong nước có dữ liệu synthetic cũng bị cảnh báo.
 `generatedAt` là thời điểm tạo response, không phải thời điểm cập nhật giá.
 Độ mới không dùng làm readiness: nguồn ngoài ngừng cập nhật không làm ứng dụng
 bị rollback.
@@ -653,6 +818,14 @@ ra Internet.
 
 Ingest thủ công: `make seed` (local) hoặc `scripts/ingest.sh`. Ingest thủ công
 và scheduler dùng chung khoá; yêu cầu chạy chồng trả HTTP 409.
+
+Nguồn giá theo ngày: XAU/USD từ currency-api (jsDelivr), USD/VND từ Vietcombank,
+vàng miếng SJC và vàng nhẫn PNJ từ lịch sử bảng giá PNJ (chi tiết ở README, mục
+"Nguồn dữ liệu"). Mỗi nguồn trả một ngày mỗi request; lần ingest đầu trên DB trống nạp
+lùi dần, mỗi lượt tối đa `APP_PROVIDERS_BACKFILL_REQUESTS_PER_RUN` ngày (120), nên sau
+khi dựng máy mới cần vài giờ để đủ lịch sử. Trên production (seed tắt), ingest lúc khởi
+động chạy ở luồng nền: readiness không chờ mạng ngoài. Khi một chuỗi có dữ liệu thật,
+điểm mô phỏng của chuỗi đó bị xoá trong cùng transaction.
 
 Mỗi lượt ingest gọi mọi provider trước, không giữ transaction hay connection nào,
 rồi mới ghi trong một transaction ngắn. Các dòng đã lưu của mỗi chuỗi được đọc một
@@ -1103,6 +1276,9 @@ rollback (không có tính năng giá phút). Không tự drop bảng khi rollba
 
 ## 9. Khôi phục khi mất VPS
 
+Mục 9.2–9.7 phục hồi **release và database cũ**. Nếu không cần dữ liệu cũ (ví dụ VPS hết
+hạn và mọi giá đều nạp lại được từ nguồn công khai), đi thẳng mục 9.8.
+
 ### 9.1 Những gì không mất
 
 | Thứ | Nằm ở đâu | Trạng thái |
@@ -1162,6 +1338,31 @@ Khi đó không có `runtime.env`; cấu hình bí mật lấy từ nơi bạn l
 
 Làm theo mục 3.1 → 3.7 với IP mới: thuê máy, **sửa DNS trước** (mục 3.2), đẩy
 khoá, chạy kịch bản dựng máy, cấp sudo, siết SSH, tạo `/opt/goldcast` và `.env`.
+Dựng máy, cấp sudo, siết SSH và tạo `/opt/goldcast` cũng làm được bằng playbook
+Ansible (mục 3.10): sửa `ansible_host` trong `ansible/inventory.yml` và cập nhật
+`deploy/known_hosts` trước.
+
+**Đổi địa chỉ và ghim host key.** Chạy `python3 deploy/doi-vps.py <ip-mới>` để đổi mọi
+bản sao của IP. Host key thì **không** tin khoá đầu tiên nhìn thấy: lấy fingerprint trong
+console của nhà cung cấp (hoặc đăng nhập console và chạy `ssh-keygen -lf
+/etc/ssh/ssh_host_ed25519_key.pub`), rồi so với khoá quét được:
+
+```bash
+ssh-keyscan -t ed25519,rsa $IP > /tmp/vps-moi.keys
+ssh-keygen -lf /tmp/vps-moi.keys          # phai trung fingerprint tren console
+```
+
+Trùng thì thay các dòng khoá trong `deploy/known_hosts` bằng nội dung file đó (giữ dòng
+chú thích, ghi ngày và fingerprint), chạy
+`python3 -m unittest discover -s scripts/tests -p test_vps_address.py`, và merge qua PR
+**trước** lần deploy đầu (cách làm giống mục 4.2). Deploy chỉ đọc `deploy/known_hosts`,
+nhưng `scripts/backup.py` và `monitoring/configure.py` đọc `~/.ssh/known_hosts`: thêm cùng
+khoá đã xác minh vào đó trên máy cá nhân, và trong container Jenkins cho job backup:
+
+```bash
+cat /tmp/vps-moi.keys >> ~/.ssh/known_hosts
+docker exec -i jenkins sh -c 'mkdir -p ~/.ssh && cat >> ~/.ssh/known_hosts' < /tmp/vps-moi.keys
+```
 
 ### 9.4 Phục hồi manifest và database
 
@@ -1250,6 +1451,93 @@ khi nối lại Jenkins.
 - [ ] Monitoring trỏ đúng IP mới (chạy lại `monitoring/create-forward-key.py` và
       `monitoring/configure.py` với `--host`/`--ssh-host` mới, cài lại `monitoring/vps/install.sh`) và target UP
 
+### 9.8 Thuê VPS mới, dựng lại từ đầu (không giữ dữ liệu)
+
+Dùng khi VPS cũ hết hạn và không cần giữ DB. Giá vàng, tỷ giá và dữ liệu vĩ mô đều nạp
+lại từ nguồn công khai (mục 6.2). Lần ingest đầu chỉ nạp 120 ngày mỗi nguồn, nên cần
+khoảng 6–8 giờ để có lại lịch sử từ 2024. Mất lịch sử `forecast_run` và giá theo phút,
+không ảnh hưởng gì khác. Image trên GHCR, job Jenkins và tên miền vẫn còn (mục 9.1).
+
+Cần đã merge: nguồn giá mới (V6), `deploy/vps.env` + `deploy/doi-vps.py`, và `ansible/`
+nếu dựng bằng Ansible.
+
+**A. Trước khi VPS cũ tắt** (không bắt buộc)
+
+- [ ] Ghi lại các giá trị trong `/opt/goldcast/.env` mà bạn muốn giữ (ví dụ
+      `APP_ADMIN_TOKEN`). Mọi giá trị khác có thể sinh mới ở bước D.
+- [ ] Không cần sao lưu DB. Nếu vẫn muốn giữ, làm theo mục 9.2.
+
+**B. Thuê máy và địa chỉ**
+
+- [ ] Thuê Ubuntu 24.04, tối thiểu 2 GB RAM (giới hạn bộ nhớ trong Compose tính cho 2 GB),
+      Python ≥ 3.9 (Ubuntu 24.04 có 3.12).
+- [ ] Ghi lại IP mới và fingerprint host key trên console của nhà cung cấp.
+- [ ] Trỏ bản ghi A của `$TEN_MIEN` và `www.$TEN_MIEN` sang IP mới **ngay** (mục 3.2), để
+      DNS lan truyền trong lúc dựng máy.
+- [ ] Trong repo: `python3 deploy/doi-vps.py <ip-mới>`, ghim host key mới (mục 9.3),
+      mở PR và merge. Gán `IP=<ip-mới>` cho các lệnh bên dưới.
+
+**C. Khoá SSH và dựng máy**
+
+- [ ] Có khoá quản trị riêng `~/.ssh/goldcast_admin` (mục 4.3), **không** dùng khoá
+      Jenkins để quản trị. Đưa cả `goldcast_admin.pub` và `jenkins_deploy.pub` vào
+      `/root/.ssh/authorized_keys` của máy mới: qua panel nhà cung cấp, hoặc
+      `ssh-copy-id` bằng mật khẩu root lúc mới thuê (mục 3.3). Bước dựng máy sẽ sao cả
+      hai khoá sang user `deploy`.
+- [ ] Cho tiện, thêm vào `~/.ssh/config`:
+      ```
+      Host goldcast-vps
+        HostName <ip-mới>
+        User deploy
+        IdentityFile ~/.ssh/goldcast_admin
+        IdentitiesOnly yes
+      ```
+- [ ] Dựng máy, một trong hai cách:
+  - Ansible (mục 3.10): sửa `ansible_host` trong `ansible/inventory.yml`, chạy
+    `dung-may-chu.yml -u root`, kiểm `ssh goldcast-vps 'sudo -n id'`, rồi
+    `siet-ssh.yml -e goldcast_toi_da_kiem_khoa=yes` và `cong-ssh.yml` (chỉ cài cổng).
+    Lần đầu thêm `--check --diff` để xem trước.
+  - Script: mục 3.4 → 3.6, rồi bước 0–1 của mục 4.3 (cài cổng).
+- [ ] **Kiểm:** `ssh goldcast-vps 'sudo -n true && echo ADMIN_OK'` ra `ADMIN_OK`;
+      `ssh root@$IP` bị từ chối; `ls -l /usr/local/bin/goldcast-gate` ra `root root`.
+
+**D. Ứng dụng và release đầu tiên**
+
+- [ ] Tạo `/opt/goldcast` và `.env` theo mục 3.7, với `APP_INGEST_SEED_ON_EMPTY=false`.
+- [ ] Chọn build Jenkins mới nhất trên `main` đã qua G2, đưa release lên theo mục 3.8
+      (dùng `ssh goldcast-vps`/`scp ... goldcast-vps:` thay cho `deploy@$IP`).
+- [ ] Chờ DNS đúng IP (`dig +short $TEN_MIEN`), chạy stack và ghi baseline theo
+      mục 3.9. Bootstrap phải đạt; Caddy tự xin chứng chỉ HTTPS.
+- [ ] **Kiểm:** `curl -s https://$TEN_MIEN/api/release` ra đúng `RELEASE_ID`;
+      quét cổng từ ngoài chỉ thấy 22/80/443.
+
+**E. Jenkins deploy qua cổng, rồi khoá lại**
+
+- [ ] Thêm host key đã xác minh vào `~/.ssh/known_hosts` của container Jenkins (lệnh ở
+      mục 9.3). Deploy không cần, nhưng job backup đọc file này.
+- [ ] Chạy `goldcast-ci` trên `main` (Build Now): G1, Build, G2, Deploy, G3 đều đạt.
+      Từ lần này release được nhận qua cổng, nên backup cũng chạy được.
+- [ ] Giới hạn khoá Jenkins (bước 3 của mục 4.3, hoặc `cong-ssh.yml` với
+      `goldcast_gioi_han_khoa_jenkins=true`).
+- [ ] **Kiểm:** `ssh -i ~/.ssh/jenkins_deploy -o IdentitiesOnly=yes deploy@$IP id` in
+      `goldcast-gate: refused`; `ssh goldcast-vps id` vẫn vào shell.
+- [ ] Job `goldcast-backup`: Branch Specifier là `*/main`, bấm Build Now, phải ra một
+      thư mục backup đã kiểm restore (mục 6.4).
+
+**F. Dữ liệu và giám sát**
+
+- [ ] Sau vài giờ: trang chủ không còn nhãn "mô phỏng", các trang chuỗi hiện "Nguồn
+      currency-api / vietcombank / pnj", `GET /api/v1/admin/ingest/status` có lần thành
+      công cho cả `currency-api`, `vietcombank`, `pnj`, `fred`.
+- [ ] Giám sát: `python3 monitoring/create-forward-key.py --deploy-key ~/.ssh/goldcast_admin`
+      (khoá quản trị, không phải khoá Jenkins), cài lại `monitoring/vps/install.sh` trên máy
+      mới, rồi `python3 monitoring/configure.py --ssh-key ...` và `python3 monitoring/start.py`
+      (mục 7). Chưa có Ping URL healthchecks.io thì tạo trước (mục 7, Watchdog).
+- [ ] **Kiểm:** mọi target trong Prometheus `UP`; không còn cảnh báo
+      `GoldcastMarketDataSynthetic` hay `ProviderUnavailable`; Telegram nhận tin
+      test (mục 7).
+- [ ] Huỷ VPS cũ sau khi mọi mục trên đạt.
+
 ---
 
 ## 10. Sự cố thường gặp
@@ -1278,13 +1566,19 @@ khi nối lại Jenkins.
   Chưa có log tập trung hay tracing.
 - **Một máy chủ, không dự phòng:** máy chết là dịch vụ chết; mỗi lần deploy gián
   đoạn vài giây.
-- **Rollback không phục hồi DB:** migration phải tương thích với bản trước.
-- **G2 nâng cấp từ baseline V1 và dữ liệu mẫu:** chưa bao phủ mọi phiên bản cũ
-  hay hình dạng dữ liệu production. Khi schema phát triển, bổ sung fixture.
+- **Rollback không phục hồi DB:** migration phải tương thích với bản trước. G2
+  kiểm điều này bằng cách chạy bản production hiện tại trên schema mới. Khi site
+  không trả lời được, bước này bị bỏ qua (có `WARNING`).
+- **IaC chỉ phủ bên trong máy chủ:** playbook Ansible (mục 3.10) mô tả gói, user,
+  swap, tường lửa và SSH; thuê VPS, DNS và host key vẫn làm tay, chưa có Terraform.
+  `ufw enable`, `swapon`, `sysctl -w` và reload `sshd` chỉ chạy trên VPS thật.
+- **G2 nâng cấp từ V1, dữ liệu mẫu và bản backup production mới nhất:** dữ liệu
+  backup chỉ mới như lần backup cuối, và ca này bị bỏ qua trên máy chưa có backup.
 - **Rollback tự động sang digest khác** mới được diễn tập trong môi trường riêng
   (mục 6.5), chưa xảy ra trên VPS production.
-- **Chưa kiểm trình duyệt tự động:** G2/G3 kiểm HTML từ server, chưa kiểm tương
-  tác JavaScript.
+- **Kiểm trình duyệt chỉ có ở G2:** G3 trên production vẫn chỉ đọc HTML từ server.
+  G2 cần mạng để cài `playwright-core`, và image Playwright chiếm khoảng 2 GB
+  trên máy Jenkins.
 - **Lịch giao dịch** chỉ bỏ thứ Bảy/Chủ nhật, chưa có ngày lễ Việt Nam.
 - **Khoá deploy của Jenkins không passphrase** và Jenkins gắn
   `/var/run/docker.sock` (quyền tương đương quản trị trên máy Jenkins). Trên VPS,
