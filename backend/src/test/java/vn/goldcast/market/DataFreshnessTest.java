@@ -12,8 +12,9 @@ class DataFreshnessTest {
         assertNull(DataFreshness.warning("XAUUSD", InstrumentKind.SPOT_GOLD, friday, friday.plusDays(4)));
         assertNotNull(DataFreshness.warning("XAUUSD", InstrumentKind.SPOT_GOLD, friday, friday.plusDays(5)));
     }
-    @Test void domesticGoldCountsWeekend() {
-        assertNotNull(DataFreshness.warning("SJC", InstrumentKind.VN_GOLD, friday, friday.plusDays(3)));
+    @Test void domesticGoldIsNotStaleOnMondayAfterAFridayQuote() {
+        assertNull(DataFreshness.warning("SJC", InstrumentKind.VN_GOLD, friday, friday.plusDays(3)));
+        assertNotNull(DataFreshness.warning("SJC", InstrumentKind.VN_GOLD, friday, friday.plusDays(5)));
     }
     @Test void emptyAndFutureDataCannotLookFresh() {
         assertNotNull(DataFreshness.warning("USDVND", InstrumentKind.FX, null, friday));

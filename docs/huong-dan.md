@@ -639,8 +639,8 @@ chỉ ghi vào log của container frontend, không hiện cho người xem.
 
 `MarketSummary.warnings` cảnh báo từng mã khi thiếu dữ liệu, ngày quan sát ở
 tương lai, hoặc chậm hơn **hai ngày công bố** theo múi giờ `Asia/Ho_Chi_Minh`.
-XAUUSD và tỷ giá bỏ thứ Bảy/Chủ nhật; vàng trong nước tính mọi ngày. Chưa có
-lịch ngày lễ. Chuỗi trong nước có dữ liệu synthetic cũng bị cảnh báo.
+Mọi chuỗi chỉ lưu ngày làm việc (lịch sử PNJ không có Chủ nhật), nên độ mới bỏ
+thứ Bảy/Chủ nhật cho cả vàng trong nước. Chưa có lịch ngày lễ. Chuỗi trong nước có dữ liệu synthetic cũng bị cảnh báo.
 `generatedAt` là thời điểm tạo response, không phải thời điểm cập nhật giá.
 Độ mới không dùng làm readiness: nguồn ngoài ngừng cập nhật không làm ứng dụng
 bị rollback.
@@ -653,6 +653,14 @@ ra Internet.
 
 Ingest thủ công: `make seed` (local) hoặc `scripts/ingest.sh`. Ingest thủ công
 và scheduler dùng chung khoá; yêu cầu chạy chồng trả HTTP 409.
+
+Nguồn giá theo ngày: XAU/USD từ currency-api (jsDelivr), USD/VND từ Vietcombank,
+vàng miếng SJC và vàng nhẫn PNJ từ lịch sử bảng giá PNJ (chi tiết ở README, mục
+"Nguồn dữ liệu"). Mỗi nguồn trả một ngày mỗi request; lần ingest đầu trên DB trống nạp
+lùi dần, mỗi lượt tối đa `APP_PROVIDERS_BACKFILL_REQUESTS_PER_RUN` ngày (120), nên sau
+khi dựng máy mới cần vài giờ để đủ lịch sử. Trên production (seed tắt), ingest lúc khởi
+động chạy ở luồng nền: readiness không chờ mạng ngoài. Khi một chuỗi có dữ liệu thật,
+điểm mô phỏng của chuỗi đó bị xoá trong cùng transaction.
 
 Mỗi lượt ingest gọi mọi provider trước, không giữ transaction hay connection nào,
 rồi mới ghi trong một transaction ngắn. Các dòng đã lưu của mỗi chuỗi được đọc một

@@ -2,6 +2,7 @@ package vn.goldcast.config;
 
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
 
@@ -31,11 +32,23 @@ public record AppProperties(Cors cors, Ingest ingest, Providers providers, Forec
             @Min(30) int historyDays,
             @Min(1) int timeoutSeconds) {}
 
-    public record Providers(Stooq stooq, Sjc sjc) {
+    /**
+     * Nguon gia theo ngay. Ca ba chi tra mot ngay moi request: {@code backfillRequestsPerRun}
+     * la tran so ngay hoi trong mot lan ingest (moi nguon), {@code refreshDays} la so ngay gan
+     * nhat luon hoi lai vi dai ly sua gia trong ngay. URL chua {@code {date}}.
+     */
+    public record Providers(
+            @Min(1) int backfillRequestsPerRun,
+            @Min(1) int refreshDays,
+            CurrencyApi currencyApi,
+            Vietcombank vietcombank,
+            Pnj pnj) {
 
-        public record Stooq(boolean enabled, @NotBlank String baseUrl) {}
+        public record CurrencyApi(boolean enabled, @NotEmpty List<String> urls) {}
 
-        public record Sjc(boolean enabled, @NotBlank String url) {}
+        public record Vietcombank(boolean enabled, @NotBlank String url) {}
+
+        public record Pnj(boolean enabled, @NotBlank String url) {}
     }
 
     public record Forecast(

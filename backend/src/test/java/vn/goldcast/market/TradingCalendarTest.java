@@ -36,13 +36,13 @@ class TradingCalendarTest {
     }
 
     @Test
-    @DisplayName("Vàng trong nước niêm yết cả cuối tuần")
-    void vnGoldIncludesWeekends() {
+    @DisplayName("Vàng trong nước cũng chỉ lưu ngày làm việc (lịch sử PNJ không có Chủ nhật)")
+    void vnGoldSkipsWeekends() {
         List<LocalDate> dates = TradingCalendar.futureDates(FRIDAY, 3, InstrumentKind.VN_GOLD);
         assertEquals(List.of(
-                LocalDate.of(2026, 9, 19),
-                LocalDate.of(2026, 9, 20),
-                LocalDate.of(2026, 9, 21)), dates);
+                LocalDate.of(2026, 9, 21),
+                LocalDate.of(2026, 9, 22),
+                LocalDate.of(2026, 9, 23)), dates);
     }
 
     @Test
@@ -79,6 +79,6 @@ class TradingCalendarTest {
         assertAll(
                 () -> assertTrue(InstrumentKind.SPOT_GOLD.businessDaysOnly()),
                 () -> assertTrue(InstrumentKind.FX.businessDaysOnly()),
-                () -> assertFalse(InstrumentKind.VN_GOLD.businessDaysOnly()));
+                () -> assertTrue(InstrumentKind.VN_GOLD.businessDaysOnly()));
     }
 }

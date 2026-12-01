@@ -19,24 +19,28 @@ export default function MethodologyPage() {
       <Card title="1. Dữ liệu đến từ đâu">
         <div className="space-y-3 text-sm leading-relaxed text-ink-muted">
           <p>
-            <strong className="text-ink">Vàng thế giới (XAU/USD) và tỷ giá USD/VND</strong> lấy
-            từ Stooq dưới dạng CSV lịch sử theo ngày. Một lần gọi trả về toàn bộ chuỗi, nên
-            việc nạp lại nhiều năm dữ liệu chỉ tốn hai request.
+            <strong className="text-ink">Vàng thế giới (XAU/USD)</strong> lấy giá theo ngày từ bộ
+            dữ liệu mở fawazahmed0/exchange-api (phát qua jsDelivr), có từ tháng 3/2024.{" "}
+            <strong className="text-ink">Tỷ giá USD/VND</strong> là tỷ giá bán của Vietcombank.
           </p>
           <p>
-            <strong className="text-ink">Vàng miếng trong nước</strong> lấy từ feed XML công
-            khai của SJC. Feed này chỉ có giá của ngày hiện tại — không có endpoint lịch sử —
-            nên chuỗi trong nước dày lên dần kể từ lúc hệ thống bắt đầu chạy. Đây là giới hạn
-            thật của nguồn dữ liệu, và hệ quả của nó là dự báo cho vàng trong nước cần thời
-            gian tích luỹ trước khi có ý nghĩa.
+            <strong className="text-ink">Vàng trong nước</strong> là giá vàng miếng SJC tại TP.HCM
+            và Hà Nội, cùng vàng nhẫn PNJ 999,9, theo bảng giá PNJ niêm yết. Mỗi ngày lấy lần cập
+            nhật cuối cùng trong ngày; giá mua và giá bán được giữ riêng.
+          </p>
+          <p>
+            Cả ba nguồn trả dữ liệu theo từng ngày. Lần đầu chạy, hệ thống nạp lùi dần từ ngày mới
+            nhất, mỗi giờ một phần, nên lịch sử dài ra trong vài giờ đầu. Sau đó mỗi giờ chỉ hỏi lại
+            vài ngày gần nhất, vì đại lý có thể sửa giá trong ngày. Hệ thống bỏ qua thứ Bảy và Chủ
+            nhật.
           </p>
           <p>
             Khi một chuỗi vẫn hoàn toàn chưa có dữ liệu sau ingest, hệ thống
             có thể sinh dữ liệu mô phỏng nếu bật chế độ seed. Những dòng đó
             được gắn nhãn <code className="font-mono text-xs">source = "synthetic"</code> và
             giao diện cảnh báo khi kết quả có dữ liệu mô phỏng. Seed chỉ áp dụng cho chuỗi
-            rỗng; nếu nguồn thật hoạt động trở lại, các điểm thật có thể cùng tồn tại với
-            lịch sử mô phỏng. Hệ thống không tự xoá lịch sử mô phỏng khi nguồn phục hồi.
+            rỗng. Khi một chuỗi nhận được dữ liệu thật, toàn bộ điểm mô phỏng của chuỗi đó bị
+            xoá trong cùng giao dịch, để biểu đồ và dự báo không trộn giá thật với giá sinh ra.
           </p>
         </div>
       </Card>

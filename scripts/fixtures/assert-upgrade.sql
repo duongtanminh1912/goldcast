@@ -23,6 +23,15 @@ DO $$ BEGIN
 END $$;
 
 DO $$ BEGIN
+  -- V6: cac chuoi chuyen khoi Stooq/SJC (bi chan chong bot); instrument cua fixture giu nguyen nguon.
+  IF EXISTS (SELECT 1 FROM instrument WHERE source IN ('stooq', 'sjc'))
+     OR (SELECT count(*) FROM instrument WHERE source IN ('currency-api', 'vietcombank', 'pnj')) <> 5
+     OR (SELECT source FROM instrument WHERE code = 'CI_UPGRADE') <> 'ci-fixture' THEN
+    RAISE EXCEPTION 'V6 did not move the price sources';
+  END IF;
+END $$;
+
+DO $$ BEGIN
   IF to_regclass('live_gold_quote') IS NULL THEN
     RAISE EXCEPTION 'Upgrade did not create minute observations';
   END IF;

@@ -1,6 +1,9 @@
 package vn.goldcast.ingest;
 
+import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * A source of price observations.
@@ -32,7 +35,11 @@ public interface PriceProvider {
      *
      * @param instrumentCodes codes this provider owns, never empty
      * @param maxHistoryDays  how far back to ask for; providers may return less
+     * @param storedDates     days that already hold real (non-synthetic) data, keyed by
+     *                        upper-case instrument code; feeds queried one day per request
+     *                        use it to skip what is already stored
      * @return observations in any order, possibly empty; never {@code null}
      */
-    List<ProviderQuote> fetch(List<String> instrumentCodes, int maxHistoryDays);
+    List<ProviderQuote> fetch(List<String> instrumentCodes, int maxHistoryDays,
+                              Map<String, Set<LocalDate>> storedDates);
 }
