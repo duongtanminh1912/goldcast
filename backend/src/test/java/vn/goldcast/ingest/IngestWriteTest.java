@@ -16,6 +16,8 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -43,14 +45,14 @@ class IngestWriteTest {
         gold = mock(Instrument.class);
         when(gold.getId()).thenReturn(1L);
         when(gold.getCode()).thenReturn("XAUUSD");
-        when(gold.getSource()).thenReturn("stooq");
+        when(gold.getSource()).thenReturn("currency-api");
         when(instruments.findByActiveTrueOrderBySortOrderAscCodeAsc()).thenReturn(List.of(gold));
         when(transactions.getTransaction(any())).thenAnswer(call -> new SimpleTransactionStatus());
-        when(provider.id()).thenReturn("stooq");
+        when(provider.id()).thenReturn("currency-api");
         when(provider.enabled()).thenReturn(true);
 
-        unchanged = new PricePoint(gold, DAY.minusDays(2), usd(2650), null, null, "stooq");
-        revised = new PricePoint(gold, DAY.minusDays(1), usd(2660), null, null, "stooq");
+        unchanged = new PricePoint(gold, DAY.minusDays(2), usd(2650), null, null, "currency-api");
+        revised = new PricePoint(gold, DAY.minusDays(1), usd(2660), null, null, "currency-api");
         when(prices.findSince(eq(1L), any())).thenReturn(new ArrayList<>(List.of(unchanged, revised)));
 
         // Ba dong: mot da luu va khong doi, mot da luu nhung bi sua gia, mot ngay moi.
@@ -58,7 +60,7 @@ class IngestWriteTest {
         quotes.add(new ProviderQuote("XAUUSD", DAY.minusDays(2), usd(2650), null, null));
         quotes.add(new ProviderQuote("XAUUSD", DAY.minusDays(1), usd(2671.5), null, null));
         quotes.add(new ProviderQuote("XAUUSD", DAY, usd(2680), null, null));
-        when(provider.fetch(any(), anyInt())).thenReturn(quotes);
+        when(provider.fetch(any(), anyInt(), any())).thenReturn(quotes);
 
         AppProperties properties = new AppProperties(null,
                 new AppProperties.Ingest(true, false, "0 7 * * * *", false, 1200, 20), null, null);
@@ -70,7 +72,7 @@ class IngestWriteTest {
     void providersAreFetchedBeforeAnyTransactionOpens() {
         service.run();
         InOrder order = inOrder(provider, transactions, prices);
-        order.verify(provider).fetch(any(), anyInt());
+        order.verify(provider).fetch(any(), anyInt(), any());
         order.verify(transactions).getTransaction(any());
         order.verify(prices).findSince(eq(1L), any());
         order.verify(transactions).commit(any());
@@ -95,12 +97,41 @@ class IngestWriteTest {
         assertEquals(3, outcome.quotes());
         assertEquals(1, outcome.inserted());
         assertEquals(1, outcome.updated());
+        verify(prices).findDatesSince(eq(1L), any(), eq(SyntheticSeedGenerator.SOURCE));
+        verify(prices).deleteByInstrumentAndSource(1L, SyntheticSeedGenerator.SOURCE);
         verifyNoMoreInteractions(prices);
     }
 
     @Test
+    void providerIsToldWhichDaysAlreadyHoldRealData() {
+        when(prices.findDatesSince(eq(1L), any(), eq(SyntheticSeedGenerator.SOURCE)))
+                .thenReturn(List.of(DAY.minusDays(2), DAY.minusDays(1)));
+        service.run();
+        verify(provider).fetch(eq(List.of("XAUUSD")), eq(1200),
+                eq(Map.of("XAUUSD", Set.of(DAY.minusDays(2), DAY.minusDays(1)))));
+    }
+
+    @Test
+    void realDataReplacesSyntheticHistoryInTheSameTransaction() {
+        service.run();
+        InOrder order = inOrder(transactions, prices);
+        order.verify(transactions).getTransaction(any());
+        order.verify(prices).deleteByInstrumentAndSource(1L, SyntheticSeedGenerator.SOURCE);
+        order.verify(prices).findSince(eq(1L), any());
+        order.verify(prices).saveAll(any());
+        order.verify(transactions).commit(any());
+    }
+
+    @Test
+    void anEmptyFeedLeavesSyntheticHistoryAlone() {
+        when(provider.fetch(any(), anyInt(), any())).thenReturn(List.of());
+        service.run();
+        verify(prices, never()).deleteByInstrumentAndSource(any(), any());
+    }
+
+    @Test
     void aSecondQuoteForTheSameNewDayUpdatesInsteadOfInsertingTwice() {
-        when(provider.fetch(any(), anyInt())).thenReturn(List.of(
+        when(provider.fetch(any(), anyInt(), any())).thenReturn(List.of(
                 new ProviderQuote("XAUUSD", DAY, usd(2680), null, null),
                 new ProviderQuote("XAUUSD", DAY, usd(2685), null, null)));
         IngestReport report = service.run();

@@ -23,7 +23,7 @@ check_live_gold() {
 }
 assert_schema() {
     compose exec -T db psql -U goldcast -d goldcast -v ON_ERROR_STOP=1 -c \
-      "DO \$\$ BEGIN IF (SELECT count(*) FROM flyway_schema_history WHERE success) < 3 OR EXISTS (SELECT 1 FROM flyway_schema_history WHERE NOT success) OR to_regclass('live_gold_quote') IS NULL OR to_regclass('macro_observation') IS NULL OR to_regclass('idx_price_point_instrument_date') IS NOT NULL OR to_regclass('idx_forecast_point_run') IS NOT NULL OR to_regclass('price_point_unique') IS NULL THEN RAISE EXCEPTION 'Flyway migration failed'; END IF; END \$\$;"
+      "DO \$\$ BEGIN IF (SELECT count(*) FROM flyway_schema_history WHERE success) < 3 OR EXISTS (SELECT 1 FROM flyway_schema_history WHERE NOT success) OR to_regclass('live_gold_quote') IS NULL OR to_regclass('macro_observation') IS NULL OR to_regclass('idx_price_point_instrument_date') IS NOT NULL OR to_regclass('idx_forecast_point_run') IS NOT NULL OR to_regclass('price_point_unique') IS NULL OR EXISTS (SELECT 1 FROM instrument WHERE source IN ('stooq', 'sjc')) OR (SELECT count(*) FROM instrument WHERE source IN ('currency-api', 'vietcombank', 'pnj')) <> 5 THEN RAISE EXCEPTION 'Flyway migration failed'; END IF; END \$\$;"
 }
 previous_release() {
     # The rollback target is whatever production runs now (.last-good-release).

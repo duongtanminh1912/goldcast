@@ -27,7 +27,7 @@ public class HttpClientConfig {
         return RestClient.builder()
                 .requestFactory(factory)
                 .defaultHeader("User-Agent", "goldcast/0.1 (+https://github.com/; price ingest)")
-                .defaultHeader("Accept", "text/csv,application/xml,text/html,*/*")
+                .defaultHeader("Accept", "application/json,text/csv,*/*;q=0.5")
                 .build();
     }
 }
