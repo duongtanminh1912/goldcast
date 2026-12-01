@@ -39,7 +39,7 @@ Thay bằng giá trị của bạn. Khi đổi, sửa cả các chỗ cố đị
 
 | Đổi gì | Sửa ở đâu |
 |---|---|
-| IP máy chủ | `VPS` trong `Jenkinsfile`; mặc định `--host`/`--ssh-host` của `scripts/backup.py`, `monitoring/configure.py`, `monitoring/create-forward-key.py` (hoặc truyền tham số khi chạy) |
+| IP máy chủ | Chạy `python3 deploy/doi-vps.py <ip-mới>`: đổi `deploy/vps.env` (nguồn duy nhất) cùng mọi bản sao (`VPS` trong `Jenkinsfile`, mặc định `--host`/`--ssh-host` của `scripts/backup.py`, `monitoring/configure.py`, `monitoring/create-forward-key.py`, biến `IP` trong tài liệu này). Sau đó ghim host key mới vào `deploy/known_hosts` (mục 9.3). `scripts/tests/test_vps_address.py` đỏ nếu còn chỗ nào lệch |
 | Registry / tài khoản GitHub | `REG` trong `Jenkinsfile`; hai repository cho phép trong `validate_manifest` của `scripts/release.sh` |
 | Tên miền | `deploy/Caddyfile`; `public_base` trong `scripts/release.sh`; URL trong `scripts/backup-remote.sh`, `monitoring/prometheus/prometheus.yml`, `monitoring/vps/collect.py` |
 
