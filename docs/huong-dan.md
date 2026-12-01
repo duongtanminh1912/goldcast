@@ -1103,6 +1103,9 @@ rollback (không có tính năng giá phút). Không tự drop bảng khi rollba
 
 ## 9. Khôi phục khi mất VPS
 
+Mục 9.2–9.7 phục hồi **release và database cũ**. Nếu không cần dữ liệu cũ (ví dụ VPS hết
+hạn và mọi giá đều nạp lại được từ nguồn công khai), đi thẳng mục 9.8.
+
 ### 9.1 Những gì không mất
 
 | Thứ | Nằm ở đâu | Trạng thái |
@@ -1162,6 +1165,28 @@ Khi đó không có `runtime.env`; cấu hình bí mật lấy từ nơi bạn l
 
 Làm theo mục 3.1 → 3.7 với IP mới: thuê máy, **sửa DNS trước** (mục 3.2), đẩy
 khoá, chạy kịch bản dựng máy, cấp sudo, siết SSH, tạo `/opt/goldcast` và `.env`.
+
+**Đổi địa chỉ và ghim host key.** Chạy `python3 deploy/doi-vps.py <ip-mới>` để đổi mọi
+bản sao của IP. Host key thì **không** tin khoá đầu tiên nhìn thấy: lấy fingerprint trong
+console của nhà cung cấp (hoặc đăng nhập console và chạy `ssh-keygen -lf
+/etc/ssh/ssh_host_ed25519_key.pub`), rồi so với khoá quét được:
+
+```bash
+ssh-keyscan -t ed25519,rsa $IP > /tmp/vps-moi.keys
+ssh-keygen -lf /tmp/vps-moi.keys          # phai trung fingerprint tren console
+```
+
+Trùng thì thay các dòng khoá trong `deploy/known_hosts` bằng nội dung file đó (giữ dòng
+chú thích, ghi ngày và fingerprint), chạy
+`python3 -m unittest discover -s scripts/tests -p test_vps_address.py`, và merge qua PR
+**trước** lần deploy đầu (cách làm giống mục 4.2). Deploy chỉ đọc `deploy/known_hosts`,
+nhưng `scripts/backup.py` và `monitoring/configure.py` đọc `~/.ssh/known_hosts`: thêm cùng
+khoá đã xác minh vào đó trên máy cá nhân, và trong container Jenkins cho job backup:
+
+```bash
+cat /tmp/vps-moi.keys >> ~/.ssh/known_hosts
+docker exec -i jenkins sh -c 'mkdir -p ~/.ssh && cat >> ~/.ssh/known_hosts' < /tmp/vps-moi.keys
+```
 
 ### 9.4 Phục hồi manifest và database
 
@@ -1249,6 +1274,93 @@ khi nối lại Jenkins.
 - [ ] DB đã phục hồi từ backup, hoặc đã xác định rõ đây là DB mới
 - [ ] Monitoring trỏ đúng IP mới (chạy lại `monitoring/create-forward-key.py` và
       `monitoring/configure.py` với `--host`/`--ssh-host` mới, cài lại `monitoring/vps/install.sh`) và target UP
+
+### 9.8 Thuê VPS mới, dựng lại từ đầu (không giữ dữ liệu)
+
+Dùng khi VPS cũ hết hạn và không cần giữ DB. Giá vàng, tỷ giá và dữ liệu vĩ mô đều nạp
+lại từ nguồn công khai (mục 6.2). Lần ingest đầu chỉ nạp 120 ngày mỗi nguồn, nên cần
+khoảng 6–8 giờ để có lại lịch sử từ 2024. Mất lịch sử `forecast_run` và giá theo phút,
+không ảnh hưởng gì khác. Image trên GHCR, job Jenkins và tên miền vẫn còn (mục 9.1).
+
+Cần đã merge: nguồn giá mới (V6), `deploy/vps.env` + `deploy/doi-vps.py`, và `ansible/`
+nếu dựng bằng Ansible.
+
+**A. Trước khi VPS cũ tắt** (không bắt buộc)
+
+- [ ] Ghi lại các giá trị trong `/opt/goldcast/.env` mà bạn muốn giữ (ví dụ
+      `APP_ADMIN_TOKEN`). Mọi giá trị khác có thể sinh mới ở bước D.
+- [ ] Không cần sao lưu DB. Nếu vẫn muốn giữ, làm theo mục 9.2.
+
+**B. Thuê máy và địa chỉ**
+
+- [ ] Thuê Ubuntu 24.04, tối thiểu 2 GB RAM (giới hạn bộ nhớ trong Compose tính cho 2 GB),
+      Python ≥ 3.9 (Ubuntu 24.04 có 3.12).
+- [ ] Ghi lại IP mới và fingerprint host key trên console của nhà cung cấp.
+- [ ] Trỏ bản ghi A của `$TEN_MIEN` và `www.$TEN_MIEN` sang IP mới **ngay** (mục 3.2), để
+      DNS lan truyền trong lúc dựng máy.
+- [ ] Trong repo: `python3 deploy/doi-vps.py <ip-mới>`, ghim host key mới (mục 9.3),
+      mở PR và merge. Gán `IP=<ip-mới>` cho các lệnh bên dưới.
+
+**C. Khoá SSH và dựng máy**
+
+- [ ] Có khoá quản trị riêng `~/.ssh/goldcast_admin` (mục 4.3), **không** dùng khoá
+      Jenkins để quản trị. Đưa cả `goldcast_admin.pub` và `jenkins_deploy.pub` vào
+      `/root/.ssh/authorized_keys` của máy mới: qua panel nhà cung cấp, hoặc
+      `ssh-copy-id` bằng mật khẩu root lúc mới thuê (mục 3.3). Bước dựng máy sẽ sao cả
+      hai khoá sang user `deploy`.
+- [ ] Cho tiện, thêm vào `~/.ssh/config`:
+      ```
+      Host goldcast-vps
+        HostName <ip-mới>
+        User deploy
+        IdentityFile ~/.ssh/goldcast_admin
+        IdentitiesOnly yes
+      ```
+- [ ] Dựng máy, một trong hai cách:
+  - Ansible (mục 3.10): sửa `ansible_host` trong `ansible/inventory.yml`, chạy
+    `dung-may-chu.yml -u root`, kiểm `ssh goldcast-vps 'sudo -n id'`, rồi
+    `siet-ssh.yml -e goldcast_toi_da_kiem_khoa=yes` và `cong-ssh.yml` (chỉ cài cổng).
+    Lần đầu thêm `--check --diff` để xem trước.
+  - Script: mục 3.4 → 3.6, rồi bước 0–1 của mục 4.3 (cài cổng).
+- [ ] **Kiểm:** `ssh goldcast-vps 'sudo -n true && echo ADMIN_OK'` ra `ADMIN_OK`;
+      `ssh root@$IP` bị từ chối; `ls -l /usr/local/bin/goldcast-gate` ra `root root`.
+
+**D. Ứng dụng và release đầu tiên**
+
+- [ ] Tạo `/opt/goldcast` và `.env` theo mục 3.7, với `APP_INGEST_SEED_ON_EMPTY=false`.
+- [ ] Chọn build Jenkins mới nhất trên `main` đã qua G2, đưa release lên theo mục 3.8
+      (dùng `ssh goldcast-vps`/`scp ... goldcast-vps:` thay cho `deploy@$IP`).
+- [ ] Chờ DNS đúng IP (`dig +short $TEN_MIEN`), chạy stack và ghi baseline theo
+      mục 3.9. Bootstrap phải đạt; Caddy tự xin chứng chỉ HTTPS.
+- [ ] **Kiểm:** `curl -s https://$TEN_MIEN/api/release` ra đúng `RELEASE_ID`;
+      quét cổng từ ngoài chỉ thấy 22/80/443.
+
+**E. Jenkins deploy qua cổng, rồi khoá lại**
+
+- [ ] Thêm host key đã xác minh vào `~/.ssh/known_hosts` của container Jenkins (lệnh ở
+      mục 9.3). Deploy không cần, nhưng job backup đọc file này.
+- [ ] Chạy `goldcast-ci` trên `main` (Build Now): G1, Build, G2, Deploy, G3 đều đạt.
+      Từ lần này release được nhận qua cổng, nên backup cũng chạy được.
+- [ ] Giới hạn khoá Jenkins (bước 3 của mục 4.3, hoặc `cong-ssh.yml` với
+      `goldcast_gioi_han_khoa_jenkins=true`).
+- [ ] **Kiểm:** `ssh -i ~/.ssh/jenkins_deploy -o IdentitiesOnly=yes deploy@$IP id` in
+      `goldcast-gate: refused`; `ssh goldcast-vps id` vẫn vào shell.
+- [ ] Job `goldcast-backup`: Branch Specifier là `*/main`, bấm Build Now, phải ra một
+      thư mục backup đã kiểm restore (mục 6.4).
+
+**F. Dữ liệu và giám sát**
+
+- [ ] Sau vài giờ: trang chủ không còn nhãn "mô phỏng", các trang chuỗi hiện "Nguồn
+      currency-api / vietcombank / pnj", `GET /api/v1/admin/ingest/status` có lần thành
+      công cho cả `currency-api`, `vietcombank`, `pnj`, `fred`.
+- [ ] Giám sát: `python3 monitoring/create-forward-key.py --deploy-key ~/.ssh/goldcast_admin`
+      (khoá quản trị, không phải khoá Jenkins), cài lại `monitoring/vps/install.sh` trên máy
+      mới, rồi `python3 monitoring/configure.py --ssh-key ...` và `python3 monitoring/start.py`
+      (mục 7). Chưa có Ping URL healthchecks.io thì tạo trước (mục 7, Watchdog).
+- [ ] **Kiểm:** mọi target trong Prometheus `UP`; không còn cảnh báo
+      `GoldcastMarketDataSynthetic` hay `ProviderUnavailable`; Telegram nhận tin
+      test (mục 7).
+- [ ] Huỷ VPS cũ sau khi mọi mục trên đạt.
 
 ---
 
