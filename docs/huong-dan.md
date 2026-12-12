@@ -28,7 +28,7 @@ Các phần 3, 4 và 9 dùng năm biến shell. **Gán lại ở đầu mỗi ph
 mới**, kể cả sau khi `ssh` sang máy chủ, vì biến shell không đi theo kết nối:
 
 ```bash
-IP=103.175.248.236
+IP=201.18.215.85
 TEN_MIEN=goldcast.click
 TEN_GITHUB=duongtanminh1912
 REPO=duongtanminh1912/goldcast
@@ -1298,7 +1298,7 @@ Seed mô phỏng chỉ dành cho demo, không thay được dữ liệu cũ.
 Cách tốt nhất là `scripts/backup.py` (mục 6.4). Làm tay thì từ máy cá nhân:
 
 ```bash
-IP_CU=103.175.248.236
+IP_CU=201.18.215.85
 BACKUP_DIR="$HOME/goldcast-backup-$(date -u +%Y%m%dT%H%M%SZ)"
 umask 077
 mkdir -p "$BACKUP_DIR"

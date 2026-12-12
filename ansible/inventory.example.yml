@@ -6,7 +6,7 @@
 all:
   hosts:
     goldcast-vps:
-      ansible_host: 103.175.248.236
+      ansible_host: 201.18.215.85
       ansible_user: deploy
       ansible_become: true
       # Host key ghim trong repo, giong SSH_OPTS cua Jenkinsfile: may la tra loi

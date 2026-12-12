@@ -7,7 +7,7 @@ pipeline {
     }
     environment {
         REG = 'ghcr.io/duongtanminh1912'
-        VPS = 'deploy@103.175.248.236'
+        VPS = 'deploy@201.18.215.85'
         // The VPS host key is pinned in the repo: a lost ~/.ssh/known_hosts on the Jenkins
         // machine must fail the deploy, not silently trust whoever answers at that IP.
         // The VPS restricts this key to goldcast-gate (deploy/goldcast-gate.py): only named

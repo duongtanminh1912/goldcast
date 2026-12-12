@@ -54,4 +54,7 @@
     name: docker
     enabled: true
     state: started
-  when: not goldcast_trong_container
+  # --check tren may moi: Docker chua that su duoc cai nen chua co dich vu.
+  when:
+    - not goldcast_trong_container
+    - not (ansible_check_mode and docker_kho is changed)
