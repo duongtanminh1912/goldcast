@@ -44,7 +44,11 @@
       ansible.builtin.assert:
         quiet: true
         that:
-          - kiem_lai_he_thong.results[0].stdout is search('/swapfile\s+' ~ (goldcast_swap | human_to_bytes))
+          # util-linux moi (Ubuntu 26.04) tru trang header 4 KiB khoi kich thuoc, ban cu thi
+          # khong: chap nhan lech duoi 1 MiB thay vi doi khop tung byte.
+          - kiem_lai_he_thong.results[0].stdout is search('(?m)^/swapfile\s+\d+$')
+          - (goldcast_swap | human_to_bytes) - (kiem_lai_he_thong.results[0].stdout
+              | regex_findall('(?m)^/swapfile\s+(\d+)$') | first | int) < 1048576
           - kiem_lai_he_thong.results[1].stdout == 'yes'
           - "'Status: active' in kiem_lai_he_thong.results[2].stdout_lines"
           - kiem_lai_he_thong.results[2].stdout is search('22/tcp\s+ALLOW')
