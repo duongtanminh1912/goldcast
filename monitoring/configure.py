@@ -23,7 +23,7 @@ def main():
     parser.add_argument('--secrets-dir', type=Path, default=Path.home() / '.config/goldcast-monitoring')
     parser.add_argument('--ssh-key', type=Path, required=True)
     parser.add_argument('--known-hosts', type=Path, default=Path.home() / '.ssh/known_hosts')
-    parser.add_argument('--ssh-host', default='deploy@103.175.248.236')
+    parser.add_argument('--ssh-host', default='deploy@201.18.215.85')
     args = parser.parse_args()
     os.umask(0o077)
     directory = args.secrets_dir.expanduser().resolve()

@@ -41,7 +41,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--destination', required=True, type=Path, help='Private directory outside the checkout, on another host than the VPS')
     parser.add_argument('--key', required=True, help='SSH private key path (never included in the backup)')
-    parser.add_argument('--host', default='deploy@103.175.248.236')
+    parser.add_argument('--host', default='deploy@201.18.215.85')
     parser.add_argument('--known-hosts', type=Path, default=Path.home() / '.ssh/known_hosts')
     args = parser.parse_args()
     destination = args.destination.expanduser().resolve()

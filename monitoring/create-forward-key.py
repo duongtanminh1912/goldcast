@@ -10,7 +10,7 @@ import subprocess
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--deploy-key', type=Path, required=True)
-    parser.add_argument('--host', default='deploy@103.175.248.236')
+    parser.add_argument('--host', default='deploy@201.18.215.85')
     args = parser.parse_args()
     os.umask(0o077)
     directory = Path.home() / '.config/goldcast-monitoring'
