@@ -202,6 +202,26 @@ class GateTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertIn('refused', result.stderr)
 
+    def test_unrestricted_key_passes_the_command_as_arguments(self):
+        # Truoc khi khoa Jenkins bi gioi han khong co SSH_ORIGINAL_COMMAND: lenh nam trong
+        # argv. Truoc day cong bao "no command" va Deploy dau tien tren VPS moi do (build 84).
+        env = {k: v for k, v in os.environ.items() if k != 'SSH_ORIGINAL_COMMAND'}
+        def run(*args, extra=None):
+            return subprocess.run([sys.executable, str(GATE), *args], capture_output=True,
+                                  text=True, env=dict(env, **(extra or {})), input='')
+        result = run('rollback', RELEASE)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('nothing to roll back', result.stdout)
+        for args in ((), ('id',), ('sh', '-c', 'id'), ('status', RELEASE)):
+            with self.subTest(args=args):
+                result = run(*args)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn('refused', result.stderr)
+        # Khoa da gioi han: SSH_ORIGINAL_COMMAND luon thang, argv khong duoc dung.
+        result = run('rollback', RELEASE, extra={'SSH_ORIGINAL_COMMAND': 'id'})
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn('command not allowed: id', result.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()

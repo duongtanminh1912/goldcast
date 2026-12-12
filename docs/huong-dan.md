@@ -1469,7 +1469,7 @@ nếu dựng bằng Ansible.
 
 **B. Thuê máy và địa chỉ**
 
-- [ ] Thuê Ubuntu 24.04, tối thiểu 2 GB RAM (giới hạn bộ nhớ trong Compose tính cho 2 GB),
+- [ ] Thuê Ubuntu 24.04 hoặc 26.04 (đã dựng thật trên 26.04), tối thiểu 2 GB RAM (giới hạn bộ nhớ trong Compose tính cho 2 GB),
       Python ≥ 3.9 (Ubuntu 24.04 có 3.12).
 - [ ] Ghi lại IP mới và fingerprint host key trên console của nhà cung cấp.
 - [ ] Trỏ bản ghi A của `$TEN_MIEN` và `www.$TEN_MIEN` sang IP mới **ngay** (mục 3.2), để
