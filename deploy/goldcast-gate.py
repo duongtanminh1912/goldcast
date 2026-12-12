@@ -194,7 +194,15 @@ def plan(words, root=ROOT):
 
 
 def main():
-    words = os.environ.get('SSH_ORIGINAL_COMMAND', '').split()
+    # Khoa da gioi han: sshd chay forced command khong tham so, lenh cua client nam trong
+    # SSH_ORIGINAL_COMMAND (vang mat khi client xin shell -> rong -> tu choi).
+    # Khoa chua gioi han (truoc buoc 3 muc 4.3): Jenkins chay thang
+    # `/usr/local/bin/goldcast-gate <lenh>`, khong co bien do, lenh nam trong argv. Khoa
+    # nay von co shell nen doc argv khong mo them quyen; van chi chap nhan lenh co ten.
+    if 'SSH_ORIGINAL_COMMAND' in os.environ:
+        words = os.environ['SSH_ORIGINAL_COMMAND'].split()
+    else:
+        words = sys.argv[1:]
     # Jenkins goi bang duong dan day du de lenh cung chay duoc khi khoa chua bi gioi han.
     if words[:1] in (['goldcast-gate'], ['/usr/local/bin/goldcast-gate']):
         words = words[1:]
