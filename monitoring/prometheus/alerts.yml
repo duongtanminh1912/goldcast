@@ -12,6 +12,19 @@ groups:
           summary: "Watchdog của bộ giám sát (luôn firing)"
           description: "Nhịp sống gửi tới dịch vụ dead-man bên ngoài. Nếu nó ngừng, bản thân bộ giám sát đã chết."
           runbook: https://github.com/duongtanminh1912/goldcast/blob/main/docs/huong-dan.md#runbook
+      # The Mac running this stack sleeps on battery and wakes for a minute or two at a
+      # time. On each wake every series is stale, so absent()/up==0 rules fire although the
+      # VPS is fine (12/13-14/12 nights: BackendNotReady and WebsiteUnavailable at 01:00-03:30
+      # with public HTTPS never failing). This fires on the first evaluation after any gap
+      # (sleep, restart) with no `for:`, and Alertmanager mutes critical/warning alerts while
+      # it fires. Normal cadence is 20 self-scrapes per 10 minutes; under 16 means a gap.
+      - alert: GoldcastMonitorResumed
+        expr: '(count_over_time(up{job="prometheus"}[10m]) < 16) or absent(up{job="prometheus"})'
+        labels: {severity: info, site: goldcast}
+        annotations:
+          summary: "Bộ giám sát vừa chạy lại sau một khoảng ngừng (máy ngủ hoặc khởi động lại)"
+          description: "Trong 10 phút sau khoảng ngừng, dữ liệu chưa đủ để kết luận nên cảnh báo critical/warning bị chặn. Sự cố thật còn kéo dài sau 10 phút vẫn được báo."
+          runbook: https://github.com/duongtanminh1912/goldcast/blob/main/docs/huong-dan.md#runbook
   - name: goldcast-live-gold
     rules:
       - alert: GoldcastLiveGoldPollingStalled

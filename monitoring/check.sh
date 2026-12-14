@@ -38,4 +38,12 @@ COPYFILE_DISABLE=1 tar -cf - monitoring/alertmanager |
     want="GoldcastBackendNotReady GoldcastWebsiteUnavailable ";
     i=0; while got=$(notifying); [ "$got" != "$want" ]; do
       i=$((i+1)); [ $i -lt 50 ] || { echo "Backend down notifies: $got, want: $want" >&2; exit 1; }; sleep 0.2; done;
+    # After a sleep or restart everything stale fires at once; only the resume notice and
+    # the manual Telegram test may notify until there is fresh data again.
+    for name in GoldcastMonitorResumed GoldcastMonitoringTest GoldcastMonitoringTunnelUnavailable; do
+      sev=warning; [ $name = GoldcastMonitorResumed ] && sev=info; [ $name = GoldcastMonitoringTunnelUnavailable ] && sev=critical;
+      amtool $am alert add alertname=$name site=goldcast severity=$sev; done;
+    want="GoldcastMonitorResumed GoldcastMonitoringTest ";
+    i=0; while got=$(notifying); [ "$got" != "$want" ]; do
+      i=$((i+1)); [ $i -lt 50 ] || { echo "Monitor resumed notifies: $got, want: $want" >&2; exit 1; }; sleep 0.2; done;
     echo "Alert inhibition OK"'

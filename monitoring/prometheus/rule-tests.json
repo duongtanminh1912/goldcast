@@ -867,6 +867,68 @@
           ]
         }
       ]
+    },
+    {
+      "name": "monitor resumed fires on the first evaluation after a sleep and clears after 10 minutes of data",
+      "interval": "30s",
+      "input_series": [
+        {
+          "series": "up{job=\"prometheus\",instance=\"localhost:9090\"}",
+          "values": "1x20 _x40 1x40"
+        }
+      ],
+      "promql_expr_test": [
+        {
+          "expr": "count(ALERTS{alertname=\"GoldcastMonitorResumed\",alertstate=\"firing\"}) or vector(0)",
+          "eval_time": "9m30s",
+          "exp_samples": [
+            {
+              "labels": "{}",
+              "value": 0
+            }
+          ]
+        },
+        {
+          "expr": "count(ALERTS{alertname=\"GoldcastMonitorResumed\",alertstate=\"firing\"}) or vector(0)",
+          "eval_time": "20m",
+          "exp_samples": [
+            {
+              "labels": "{}",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "expr": "count(ALERTS{alertname=\"GoldcastMonitorResumed\",alertstate=\"firing\"}) or vector(0)",
+          "eval_time": "31m",
+          "exp_samples": [
+            {
+              "labels": "{}",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "expr": "count(ALERTS{alertname=\"GoldcastMonitorResumed\",alertstate=\"firing\"}) or vector(0)",
+          "eval_time": "36m",
+          "exp_samples": [
+            {
+              "labels": "{}",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "expr": "count(ALERTS{alertname=\"GoldcastMonitorResumed\",alertstate=\"firing\"}) or vector(0)",
+          "eval_time": "41m",
+          "exp_samples": [
+            {
+              "labels": "{}",
+              "value": 0
+            }
+          ]
+        }
+      ]
     }
   ]
 }

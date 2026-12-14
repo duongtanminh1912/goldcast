@@ -42,6 +42,12 @@ receivers:
           Runbook: {{ .Annotations.runbook | html }}
           {{ end }}
 inhibit_rules:
+  # Monitoring just resumed after the Mac slept or the stack restarted: stale series make
+  # absent()/up==0 rules fire with nothing wrong on the VPS. Mute them until there is 10
+  # minutes of fresh data. The manual Telegram test must still get through.
+  - source_matchers: ['alertname="GoldcastMonitorResumed"']
+    target_matchers: ['severity=~"critical|warning"', 'alertname!="GoldcastMonitoringTest"']
+    equal: [site]
   - source_matchers: ['alertname="GoldcastLiveGoldPollingStalled"']
     target_matchers: ['alertname=~"GoldcastLiveGoldFetchFailed|GoldcastLiveGoldQuoteStale"']
     equal: [site]
