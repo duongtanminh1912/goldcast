@@ -981,7 +981,7 @@ flowchart LR
 
 Có hai đường giám sát độc lập với nhau, để một máy chết không làm mù cả hệ thống:
 
-- **Trên Mac:** Prometheus và Alertmanager, đầy đủ 40 luật cảnh báo: 36 luật ngưỡng (mục 7.1)
+- **Trên Mac:** Prometheus và Alertmanager, đầy đủ 41 luật cảnh báo: 37 luật ngưỡng (mục 7.1)
   và 4 luật burn rate theo SLO (mục 7.5).
 - **Ngoài Mac:** healthchecks.io canh *bản thân* bộ giám sát (Watchdog), còn GitHub
   Actions kiểm site từ bên ngoài khi Mac tắt (mục 7.4).
@@ -1001,7 +1001,7 @@ Có hai đường giám sát độc lập với nhau, để một máy chết kh
 | Bộ giám sát | SSH tunnel mất, exporter lỗi, collector hoặc poll Jenkins ngừng cập nhật; Watchdog ngừng ping healthchecks.io |
 | SLO | HTTPS công khai 99,5% và API backend 99% trong 7 ngày cuốn; cảnh báo khi ngân sách lỗi bị đốt nhanh (mục 7.5) |
 
-36 luật nằm trong `monitoring/prometheus/alerts.yml`, gồm `GoldcastWatchdog` luôn firing
+37 luật nằm trong `monitoring/prometheus/alerts.yml`, gồm `GoldcastWatchdog` luôn firing
 (mục 7.4); `monitoring/check.sh` khẳng định nó chỉ đi tới dead-man, không tới Telegram. Luật `info` chỉ hiện trên
 dashboard; `warning`/`critical` gửi Telegram kèm tin phục hồi, gom theo
 site/alertname, lặp sau 6 giờ. Mất tunnel/collector thì Alertmanager chặn các
@@ -1009,6 +1009,17 @@ cảnh báo phụ liên quan. Backend chết thì chỉ còn `GoldcastBackendNot
 `GoldcastWebsiteUnavailable` nếu site công khai cũng hỏng): metrics không thu được và các
 luật độ mới dữ liệu bị chặn, vì chúng chỉ im theo metrics chứ dữ liệu chưa chắc đã cũ.
 Cảnh báo burn rate SLO cũng bị chặn khi cảnh báo triệu chứng tương ứng đang firing (mục 7.5).
+
+**Khi bộ giám sát vừa chạy lại.** Mac chạy pin thì ngủ (mục 7.4 chỉ giữ thức khi cắm
+sạc) và thức ngầm khoảng 1–2 phút mỗi 18 phút. Mỗi lần thức, mọi chuỗi số đo đã cũ nên
+các luật `absent(...)`/`up == 0` bắn dù VPS vẫn ổn. Đêm 13 và 14/12, `GoldcastBackendNotReady`
+và `GoldcastWebsiteUnavailable` gửi Telegram lúc 01:00–03:30 trong khi probe HTTPS công khai
+không lỗi phút nào. Luật `GoldcastMonitorResumed` (`info`) bắn ngay ở lần đánh giá đầu tiên
+sau mọi khoảng ngừng (máy ngủ, khởi động lại stack): bình thường Prometheus tự scrape 20 lần
+mỗi 10 phút, dưới 16 lần là có khoảng ngừng. Trong lúc nó firing, Alertmanager chặn mọi
+cảnh báo `critical`/`warning` trừ tin thử `GoldcastMonitoringTest`. Sự cố thật vẫn còn sau
+10 phút có dữ liệu mới thì được báo bình thường. Watchdog (`heartbeat`) không bị chặn, nên
+healthchecks.io vẫn báo khi Mac ngủ lâu.
 `monitoring/check.sh` chạy một Alertmanager thật với cấu hình này, đẩy chùm cảnh báo
 "backend chết" (kể cả bốn cảnh báo SLO) vào và khẳng định chỉ hai cảnh báo trên được gửi. Sai phiên bản/image được bỏ qua trong lúc giữ khoá
 Deploy/G3/backup; khoá treo có luật riêng.
