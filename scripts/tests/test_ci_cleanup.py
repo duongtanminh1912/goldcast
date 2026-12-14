@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'ci-cleanup.sh'
@@ -93,6 +94,34 @@ esac
         self.assertEqual(log.count('--builder desktop-linux --max-used-space'), 1)  # ten lap chi chay mot lan
         self.assertIn('capped build cache of multiarch at 7gb', result.stdout)
         self.assertNotIn('of multiarch0', result.stdout)  # ten node, khong phai builder
+
+    def hold(self, name, *lines, age_minutes=0):
+        holds = self.root / 'holds'
+        holds.mkdir(exist_ok=True)
+        path = holds / name
+        path.write_text(''.join(line + '\n' for line in lines))
+        if age_minutes:
+            old = time.time() - age_minutes * 60
+            os.utime(path, (old, old))
+        return {'GOLDCAST_IMAGE_HOLDS': str(holds)}
+
+    def test_image_held_by_a_running_drill_is_never_removed(self):
+        # Drill #8: ci-cleanup removed the old baseline between the drill's pull and its compose up.
+        env = self.hold('drill-1-8', f'{REG}/goldcast-backend@sha256:1', f'{REG}/goldcast-frontend@sha256:9')
+        result, removed = self.run_cleanup('3', **env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any(':r1' in line or '@sha256:1' in line for line in removed), removed)
+        self.assertIn('|b1|', (self.root / 'images').read_text())
+        self.assertIn(f'kept {REG}/goldcast-backend b1 (held for a running job: {REG}/goldcast-backend@sha256:1)',
+                      result.stdout)
+        # Holds protect only what they name: the other old builds still go.
+        self.assertIn(f'image rm {REG}/goldcast-backend:r0', removed)
+
+    def test_stale_or_unfinished_hold_files_protect_nothing(self):
+        env = self.hold('drill-1-7', f'{REG}/goldcast-backend@sha256:1', age_minutes=240)
+        self.hold('.drill-1-9.tmp', f'{REG}/goldcast-backend@sha256:1')
+        _, removed = self.run_cleanup('3', **env)
+        self.assertIn(f'image rm {REG}/goldcast-backend@sha256:1', removed)
 
     def test_invalid_keep_is_rejected_before_touching_docker(self):
         result = subprocess.run(['sh', str(SCRIPT), REG, 'all'], env=self.env, capture_output=True, text=True)

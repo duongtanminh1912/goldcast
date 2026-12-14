@@ -8,6 +8,15 @@ registry=${1:?registry}
 keep=${2:-3}
 cache_limit=${3:-10gb}
 case "$keep" in ''|*[!0-9]*) echo 'keep must be a number' >&2; exit 2;; esac
+# Images another running job has reserved (scripts/image-hold.sh) are never removed:
+# the rollback drill pulls an old baseline that is not among the newest builds, and
+# removing it between its pull and its `compose up` failed drill #8 with "No such image".
+# Read the holds again before every image, so a hold added mid-run is still honoured.
+holds=${GOLDCAST_IMAGE_HOLDS:-${JENKINS_HOME:-/var/jenkins_home}/goldcast-image-holds}
+held() {
+    test -d "$holds" || return 1
+    find "$holds" -type f ! -name '.*' -mmin -180 -exec cat {} + 2>/dev/null | grep -qxF "$1"
+}
 
 for service in backend frontend; do
     repository="$registry/goldcast-$service"
@@ -21,6 +30,12 @@ for service in backend frontend; do
                 case "$reference" in "$repository":*|"$repository"@*) mine="$mine $reference";; esac
             done
             test -n "$mine" || continue
+            hold=
+            for reference in $references; do held "$reference" && hold=$reference && break; done
+            if test -n "$hold"; then
+                echo "kept $repository $id (held for a running job: $hold)"
+                continue
+            fi
             # One name at a time: once the last name goes the image is deleted, and the
             # remaining names then fail with "no such image" although nothing is wrong.
             # Judge by whether the image still exists, not by the exit codes.

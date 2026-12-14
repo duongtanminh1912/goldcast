@@ -20,10 +20,14 @@ pipeline {
                     set -eu
                     rm -f rollback-evidence.txt rollback-containers.log
                     printf 'RELEASE_ID=%s\\nBACKEND_IMAGE=%s\\nFRONTEND_IMAGE=%s\\n' "$RELEASE_ID" "$BACKEND_IMAGE" "$FRONTEND_IMAGE" > release.env
+                    # Reserve both releases' images before pulling them: ci-cleanup after a
+                    # concurrent goldcast-ci build must not remove them mid-drill.
+                    job_key=$(printf '%s' "$JOB_NAME" | cksum | awk '{print $1}')
+                    sh scripts/image-hold.sh add "drill-$job_key-$BUILD_NUMBER" release.env \
+                        "${GOLDCAST_BASELINE_MANIFEST:-scripts/fixtures/rollback-baseline.env}"
                     if [ "$FAIL_AT" = G2 ]; then
                         printf 'RELEASE_ID=deliberately invalid\\n' > release.env
                     fi
-                    job_key=$(printf '%s' "$JOB_NAME" | cksum | awk '{print $1}')
                     export CI_PROJECT="drill-g2-$job_key-$BUILD_NUMBER"
                     sh scripts/g2.sh
                 '''
@@ -41,6 +45,7 @@ pipeline {
         // Declarative always runs BEFORE unsuccessful; cleanup runs last.
         cleanup {
             sh 'sh scripts/rollback-drill.sh cleanup'
+            sh 'sh scripts/image-hold.sh release "drill-$(printf %s "$JOB_NAME" | cksum | awk \'{print $1}\')-$BUILD_NUMBER"'
             archiveArtifacts artifacts: 'rollback-evidence.txt,rollback-containers.log', allowEmptyArchive: true
         }
     }
