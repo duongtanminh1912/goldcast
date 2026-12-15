@@ -15,6 +15,9 @@ export function SiteFooter() {
             chính dữ liệu đó. Mọi con số ở đây chỉ mang tính tham khảo, không phải khuyến
             nghị mua bán, và không thay thế cho giá niêm yết chính thức tại quầy.
           </p>
+          <p className="mt-2 text-xs text-ink-subtle">
+            Bản này được deploy trực tiếp trong buổi bảo vệ đồ án, 15/12/2026.
+          </p>
         </div>
 
         <FooterColumn
