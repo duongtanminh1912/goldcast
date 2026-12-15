@@ -37,6 +37,21 @@ def command(args, **kwargs):
     return result
 
 
+def wait_for_restore_database(container, attempts=60, delay=1):
+    # The postgres image first runs a socket-only server to create the database and
+    # then restarts it. pg_isready says yes to that first server before the database
+    # exists, and a restore that starts then fails or is cut off by the restart. The
+    # final server is the only one listening on TCP, so a real query over 127.0.0.1
+    # proves the database exists and will stay up.
+    for _ in range(attempts):
+        ready = subprocess.run(['docker', 'exec', container, 'psql', '-X', '-h', '127.0.0.1', '-U', 'restorecheck',
+                                '-d', 'restorecheck', '-Atc', 'SELECT 1'], capture_output=True, timeout=10)
+        if ready.returncode == 0 and ready.stdout.strip() == b'1':
+            return
+        time.sleep(delay)
+    raise RuntimeError('Temporary restore database did not become ready')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--destination', required=True, type=Path, help='Private directory outside the checkout, on another host than the VPS')
@@ -129,14 +144,7 @@ def main():
                  '--name', container, '-e', 'POSTGRES_HOST_AUTH_METHOD=trust', '-e', 'POSTGRES_USER=restorecheck',
                  '-e', 'POSTGRES_DB=restorecheck', 'postgres@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea'])
         created = True
-        for attempt in range(60):
-            ready = subprocess.run(['docker', 'exec', container, 'pg_isready', '-U', 'restorecheck', '-d', 'restorecheck'],
-                                   capture_output=True, timeout=10)
-            if ready.returncode == 0:
-                break
-            time.sleep(1)
-        else:
-            raise RuntimeError('Temporary restore database did not become ready')
+        wait_for_restore_database(container)
         with (output / 'database.dump').open('rb') as source, restore_log.open('wb') as log:
             restored = subprocess.run(['docker', 'exec', '-i', container, 'pg_restore', '--exit-on-error', '--no-owner',
                                        '--no-privileges', '-U', 'restorecheck', '-d', 'restorecheck'],
